@@ -1,0 +1,11 @@
+[package]
+name = "claude-ui"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+domain = { path = "../domain" }
+gpui = "0.3"
+gpui-component = { version = "1.0", features = ["tree-sitter-rust"] }
+gpui_platform = { version = "0.3", features = ["font-kit", "wayland", "x11"] }
