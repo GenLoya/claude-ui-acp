@@ -27,6 +27,7 @@ use gpui_component::{
 };
 use similar::TextDiff;
 
+use super::input_bar::InputBar;
 use crate::session::{Session, SessionEvent};
 
 /// The height after which a tool call's output or diff scrolls.
@@ -62,21 +63,23 @@ pub struct ChatView {
     /// One for each chat entry.
     rows: Vec<Row>,
     scroller: Entity<MessageScrollerState>,
+    input: Entity<InputBar>,
     _subscription: Subscription,
 }
 
 impl EventEmitter<ChatEvent> for ChatView {}
 
 impl ChatView {
-    pub fn new(session: Entity<Session>, cx: &mut Context<Self>) -> Self {
+    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let subscription = cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::Changed(range) => this.sync(range.clone(), cx),
             SessionEvent::StateChanged => cx.notify(),
-            SessionEvent::Opened { .. } | SessionEvent::Failed(_) => {}
+            SessionEvent::Opened { .. } | SessionEvent::Notice(_) | SessionEvent::Failed(_) => {}
         });
         let mut this = Self {
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
             rows: Vec::new(),
+            input: cx.new(|cx| InputBar::new(session.clone(), window, cx)),
             _subscription: subscription,
             session,
         };
@@ -87,6 +90,11 @@ impl ChatView {
 
     pub fn session(&self) -> &Entity<Session> {
         &self.session
+    }
+
+    /// Puts the cursor in the message input.
+    pub fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
     fn sync(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
@@ -367,6 +375,7 @@ impl Render for ChatView {
                 ),
             )
             .children(self.render_activity(cx))
+            .child(self.input.clone())
     }
 }
 
@@ -544,7 +553,7 @@ mod tests {
         let (events, receiver) = unbounded();
         let (commands, _) = unbounded();
         let session = cx.new(|cx| Session::new("/work".into(), commands, receiver, cx));
-        let (view, cx) = cx.add_window_view(|_, cx| ChatView::new(session, cx));
+        let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(session, window, cx));
         let opened = cx.new(|_| Opened { files: Vec::new(), _subscription: None });
         opened.update(cx, |opened, cx| {
             opened._subscription = Some(cx.subscribe(&view, |this: &mut Opened, _, event, _| {

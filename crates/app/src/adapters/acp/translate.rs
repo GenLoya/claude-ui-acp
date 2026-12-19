@@ -6,8 +6,9 @@
 use agent_client_protocol::{
     Error,
     v1::schema::{
-        ContentBlock, ContentChunk, Meta, PermissionOptionKind, PlanEntryStatus, PromptResponse,
-        RequestPermissionRequest, SessionNotification, SessionUpdate, StopReason, ToolCallContent,
+        ConfigOptionUpdate, ContentBlock, ContentChunk, Meta, PermissionOptionKind, PlanEntryStatus, PromptResponse,
+        RequestPermissionRequest, SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
+        SessionConfigSelectOptions, SessionNotification, SessionUpdate, StopReason, ToolCallContent,
         ToolCallStatus, ToolCallUpdate, ToolKind as AcpToolKind,
     },
 };
@@ -17,6 +18,7 @@ use domain::{
         Message, PermissionOption, PlanStatus, PlanStep, ToolContent, ToolKind, ToolStatus,
         ToolUpdate, TurnEnd, Update,
     },
+    options::{Choice, OptionKind, SessionOption},
     usage::{UsageLevel, UsageWindow},
 };
 use serde::Deserialize;
@@ -31,7 +33,15 @@ const DEFAULT_SUBAGENT: &str = "general-purpose";
 pub fn notification(method: &str, params: &Value) -> Option<Event> {
     match method {
         "session/update" => match SessionNotification::deserialize(params) {
-            Ok(notification) => session_update(notification.update).map(Event::Chat),
+            Ok(notification) => match notification.update {
+                SessionUpdate::ConfigOptionUpdate(ConfigOptionUpdate { config_options, .. }) => {
+                    Some(Event::Options(session_options(config_options)))
+                }
+                SessionUpdate::CurrentModeUpdate(update) => {
+                    Some(Event::Mode(update.current_mode_id.to_string()))
+                }
+                update => session_update(update).map(Event::Chat),
+            },
             Err(error) => {
                 eprintln!("ignored a session update: {error}");
                 None
@@ -69,6 +79,40 @@ fn session_update(update: SessionUpdate) -> Option<Update> {
         )),
         _ => None,
     }
+}
+
+/// The model and mode options, which are the ones the app shows.
+pub fn session_options(options: Vec<SessionConfigOption>) -> Vec<SessionOption> {
+    let translate = |option: SessionConfigOption| {
+        let kind = match option.category? {
+            SessionConfigOptionCategory::Model => OptionKind::Model,
+            SessionConfigOptionCategory::Mode => OptionKind::Mode,
+            _ => return None,
+        };
+        let SessionConfigKind::Select(select) = option.kind else { return None };
+        let choices = match select.options {
+            SessionConfigSelectOptions::Ungrouped(choices) => choices,
+            SessionConfigSelectOptions::Grouped(groups) => {
+                groups.into_iter().flat_map(|group| group.options).collect()
+            }
+            _ => return None,
+        };
+        Some(SessionOption {
+            id: option.id.to_string(),
+            name: option.name,
+            kind,
+            current: select.current_value.to_string(),
+            choices: choices
+                .into_iter()
+                .map(|choice| Choice {
+                    id: choice.value.to_string(),
+                    name: choice.name,
+                    description: choice.description,
+                })
+                .collect(),
+        })
+    };
+    options.into_iter().filter_map(translate).collect()
 }
 
 /// `None` for what a subagent says: its final report is the result of its tool call.
@@ -256,8 +300,8 @@ mod tests {
                         chat.apply(update);
                     }
                     Some(Event::Usage(windows)) => usage.push(windows),
+                    Some(Event::Mode(_) | Event::Options(_)) | None => {}
                     Some(event) => panic!("{event:?}"),
-                    None => {}
                 },
                 Some(_) => {}
                 None => {
@@ -368,6 +412,29 @@ mod tests {
         );
         assert_eq!(usage_windows(&json!({ "pools": [] })), Some(vec![]));
         assert_eq!(usage_windows(&json!({ "limits": 1 })), None);
+    }
+
+    #[test]
+    fn reads_the_model_and_mode_options() {
+        let option = |category: &str, options: Value| {
+            json!({ "id": category, "name": category, "category": category, "type": "select",
+                "currentValue": "b", "options": options })
+        };
+        let choices = json!([{ "value": "a", "name": "A" }, { "value": "b", "name": "B" }]);
+        let update = json!({ "sessionId": "s", "update": {
+            "sessionUpdate": "config_option_update",
+            "configOptions": [
+                option("model", json!([{ "group": "g", "name": "G", "options": choices }])),
+                option("speed", choices.clone()),
+                option("mode", choices),
+            ],
+        }});
+        let Some(Event::Options(options)) = notification("session/update", &update) else {
+            panic!("no options");
+        };
+        let summary: Vec<_> =
+            options.iter().map(|o| (o.kind, o.current_name(), o.choices.len())).collect();
+        assert_eq!(summary, [(OptionKind::Model, "B", 2), (OptionKind::Mode, "B", 2)]);
     }
 
     #[test]

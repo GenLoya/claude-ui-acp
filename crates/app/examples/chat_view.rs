@@ -31,7 +31,7 @@ fn main() {
 
         let adapter = adapter_command(None, std::env::var_os("PATH").as_deref());
         let session = cx.new(|cx| Session::open(adapter, folder.clone(), cx));
-        session.read(cx).send(Command::Prompt(prompt));
+        session.read(cx).prompt(prompt);
         cx.subscribe(&session, |session, event, cx| {
             if !matches!(event, SessionEvent::StateChanged) {
                 return;
@@ -52,7 +52,7 @@ fn main() {
         let window = cx.open_window(WindowOptions::default(), |window, cx| {
             let workspace = cx.new(|cx| {
                 let mut workspace = Workspace::new(AppState::default(), None, None, window, cx);
-                workspace.add_session(Owner::Project(folder), session, cx);
+                workspace.add_session(Owner::Project(folder), session, window, cx);
                 workspace
             });
             cx.new(|cx| Root::new(workspace, window, cx))

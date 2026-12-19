@@ -16,7 +16,15 @@ pub enum SessionState {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Chat {
     entries: Vec<Entry>,
+    queued: Vec<Queued>,
     state: SessionState,
+}
+
+/// A message sent during a turn, which the agent has not accepted yet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Queued {
+    pub id: String,
+    pub text: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -145,6 +153,11 @@ pub enum Answer {
 pub enum Update {
     /// The app sent a prompt, which starts a turn.
     PromptSent(String),
+    /// The user sent a message during a turn.
+    Queued { id: String, text: String },
+    /// The agent took the queued message, in this turn or in a new one.
+    QueuedAccepted { id: String },
+    QueuedRefused { id: String, reason: String },
     /// A part of a user message, when a past session is loaded.
     UserChunk(Message),
     AgentChunk(Message),
@@ -169,6 +182,10 @@ pub enum TurnEnd {
 impl Chat {
     pub fn entries(&self) -> &[Entry] {
         &self.entries
+    }
+
+    pub fn queued(&self) -> &[Queued] {
+        &self.queued
     }
 
     pub fn state(&self) -> SessionState {
@@ -198,13 +215,27 @@ impl Chat {
             Update::UserChunk(_) | Update::AgentChunk(_) | Update::ThoughtChunk(_) => {
                 self.entries.len().checked_sub(1)
             }
-            Update::PromptSent(_) => None,
+            Update::PromptSent(_)
+            | Update::Queued { .. }
+            | Update::QueuedAccepted { .. }
+            | Update::QueuedRefused { .. } => None,
         };
         let first = first.unwrap_or(self.entries.len());
         match update {
             Update::PromptSent(text) => {
                 self.entries.push(Entry::User(Message { id: None, text }));
                 self.state = SessionState::Working;
+            }
+            Update::Queued { id, text } => self.queued.push(Queued { id, text }),
+            Update::QueuedAccepted { id } => {
+                self.unqueue(&id);
+                if self.state != SessionState::NeedsYou {
+                    self.state = SessionState::Working;
+                }
+            }
+            Update::QueuedRefused { id, reason } => {
+                self.unqueue(&id);
+                self.entries.push(Entry::Error(format!("The message was not delivered: {reason}")));
             }
             Update::UserChunk(chunk) => match self.entries.last_mut() {
                 Some(Entry::User(message)) if message.continues_with(&chunk) => {
@@ -237,6 +268,14 @@ impl Chat {
             Update::TurnEnded(end) => self.end_turn(end),
         }
         first..self.entries.len()
+    }
+
+    /// Moves a queued message to the entries.
+    fn unqueue(&mut self, id: &str) {
+        if let Some(index) = self.queued.iter().position(|queued| queued.id == id) {
+            let text = self.queued.remove(index).text;
+            self.entries.push(Entry::User(Message { id: None, text }));
+        }
     }
 
     fn update_tool(&mut self, update: ToolUpdate) {
@@ -583,5 +622,31 @@ mod tests {
 
         chat.apply(Update::PromptSent("again".into()));
         assert_eq!(chat.state(), SessionState::Working);
+    }
+
+    #[test]
+    fn a_queued_message_joins_the_chat_when_accepted() {
+        let mut chat = Chat::default();
+        let user = |text: &str| Entry::User(Message { id: None, text: text.into() });
+        chat.apply(Update::PromptSent("one".into()));
+        for id in ["a", "b"] {
+            chat.apply(Update::Queued { id: id.into(), text: id.into() });
+        }
+        assert_eq!((chat.entries().len(), chat.queued().len()), (1, 2));
+
+        assert_eq!(chat.apply(Update::QueuedAccepted { id: "b".into() }), 1..2);
+        assert_eq!(chat.entries(), [user("one"), user("b")]);
+
+        // The turn ended first, so the message starts another one.
+        chat.apply(Update::TurnEnded(TurnEnd::Done));
+        chat.apply(Update::QueuedAccepted { id: "a".into() });
+        assert_eq!(chat.state(), SessionState::Working);
+
+        chat.apply(Update::Queued { id: "c".into(), text: "c".into() });
+        chat.apply(Update::QueuedRefused { id: "c".into(), reason: "no".into() });
+        // A refused message stays readable.
+        assert_eq!(chat.entries()[3], user("c"));
+        assert!(matches!(&chat.entries()[4], Entry::Error(reason) if reason.ends_with("no")));
+        assert!(chat.queued().is_empty());
     }
 }

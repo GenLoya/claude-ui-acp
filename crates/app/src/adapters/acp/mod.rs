@@ -7,7 +7,10 @@ use std::{
     collections::{HashMap, VecDeque},
     fmt, fs, io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use agent_client_protocol::{
@@ -20,11 +23,11 @@ use agent_client_protocol::{
             Implementation, InitializeRequest, InitializeResponse, NewSessionRequest,
             PromptRequest, ReadTextFileRequest, ReadTextFileResponse, RequestPermissionOutcome,
             RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
-            SessionId, WriteTextFileRequest, WriteTextFileResponse,
+            SessionId, SetSessionConfigOptionRequest, WriteTextFileRequest, WriteTextFileResponse,
         },
     },
 };
-use domain::{chat::Update, usage::UsageWindow};
+use domain::{chat::Update, options::SessionOption, usage::UsageWindow};
 use futures::{
     FutureExt as _, StreamExt as _,
     channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded},
@@ -41,11 +44,14 @@ const STDERR_LINES: usize = 20;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
+    /// Starts a turn, or joins the one that runs.
     Prompt(String),
     /// Stops the running turn.
     Cancel,
     /// Answers the permission request `id`.
     Answer { id: String, option: String },
+    /// Picks the choice `value` of a [`SessionOption`].
+    SetOption { option: String, value: String },
     RefreshUsage,
 }
 
@@ -54,6 +60,12 @@ pub enum Event {
     Opened { session_id: String },
     Chat(Update),
     Usage(Vec<UsageWindow>),
+    /// Every option of the session, with its active choice.
+    Options(Vec<SessionOption>),
+    /// The id of the active mode.
+    Mode(String),
+    /// Something failed that the session survives.
+    Notice(String),
     LoginRequired,
     /// The adapter did not start, or broke off. No event follows.
     Failed(Failure),
@@ -213,10 +225,17 @@ async fn serve(
         .await?;
     check_version(&initialized)?;
 
-    let session = cx.send_request(NewSessionRequest::new(cwd)).block_task().await?.session_id;
+    let opened = cx.send_request(NewSessionRequest::new(cwd)).block_task().await?;
+    let session = opened.session_id;
     events.send(Event::Opened { session_id: session.to_string() });
-    refresh_usage(&cx, &events)?;
+    if let Some(options) = opened.config_options {
+        events.send(Event::Options(translate::session_options(options)));
+    }
+    let turns = Turns { cx: cx.clone(), session, permissions, events, running: Arc::default() };
+    let Turns { session, permissions, events, .. } = &turns;
+    refresh_usage(&cx, events)?;
 
+    let mut queued = 0_u64;
     loop {
         let command = futures::select_biased! {
             command = commands.next() => command,
@@ -226,7 +245,15 @@ async fn serve(
         };
         match command {
             None => return Ok(()),
-            Some(Command::Prompt(text)) => prompt(&cx, &session, text, &permissions, &events)?,
+            Some(Command::Prompt(text)) => {
+                if turns.running.load(Ordering::SeqCst) == 0 {
+                    events.chat(Update::PromptSent(text.clone()));
+                    turns.start(text)?;
+                } else {
+                    queued += 1;
+                    turns.steer(queued.to_string(), text)?;
+                }
+            }
             Some(Command::Cancel) => {
                 cx.send_notification(CancelNotification::new(session.clone()))?;
                 // ACP requires an answer to every request that the cancel leaves open.
@@ -237,28 +264,93 @@ async fn serve(
                     events.chat(Update::PermissionAnswered { id, option });
                 }
             }
-            Some(Command::RefreshUsage) => refresh_usage(&cx, &events)?,
+            Some(Command::SetOption { option, value }) => {
+                set_option(&cx, session, option, &value, events)?;
+            }
+            Some(Command::RefreshUsage) => refresh_usage(&cx, events)?,
         }
     }
 }
 
-fn prompt(
+/// Sends messages to the agent, and follows the turns that they start.
+#[derive(Clone)]
+struct Turns {
+    cx: ConnectionTo<Agent>,
+    session: SessionId,
+    permissions: Permissions,
+    events: Events,
+    /// The prompts without a result yet.
+    running: Arc<AtomicUsize>,
+}
+
+impl Turns {
+    fn start(&self, text: String) -> Result<(), Error> {
+        self.running.fetch_add(1, Ordering::SeqCst);
+        let Self { permissions, events, running, .. } = self.clone();
+        // The callback runs in the order of the messages, so after the turn's last update.
+        self.cx
+            .send_request(PromptRequest::new(self.session.clone(), vec![ContentBlock::from(text)]))
+            .on_receiving_result(async move |result| {
+                if running.fetch_sub(1, Ordering::SeqCst) > 1 {
+                    // Another prompt already runs.
+                    return Ok(());
+                }
+                permissions.cancel_all()?;
+                events.chat(Update::TurnEnded(translate::turn_end(&result)));
+                if result.is_err_and(|error| error.code == ErrorCode::AUTH_REQUIRED) {
+                    events.send(Event::LoginRequired);
+                }
+                Ok(())
+            })
+    }
+
+    /// Gives the running turn a message, which the agent reads after its current step.
+    fn steer(&self, id: String, text: String) -> Result<(), Error> {
+        self.events.chat(Update::Queued { id: id.clone(), text: text.clone() });
+        let request = UntypedMessage::new(
+            "_session/steering",
+            json!({
+                "sessionId": self.session,
+                "prompt": [{ "type": "text", "text": text }],
+                // If the turn has just ended, the app starts the next one itself.
+                "_meta": { "steering": { "idleBehavior": "promptRequired" } },
+            }),
+        )?;
+        let turns = self.clone();
+        self.cx.send_request(request).on_receiving_result(async move |result| {
+            match result {
+                Ok(result) => {
+                    turns.events.chat(Update::QueuedAccepted { id });
+                    if result["outcome"] == "promptRequired" {
+                        turns.start(text)?;
+                    }
+                }
+                Err(error) => {
+                    let reason = error.to_string();
+                    turns.events.chat(Update::QueuedRefused { id, reason });
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
+fn set_option(
     cx: &ConnectionTo<Agent>,
     session: &SessionId,
-    text: String,
-    permissions: &Permissions,
+    option: String,
+    value: &str,
     events: &Events,
 ) -> Result<(), Error> {
-    events.chat(Update::PromptSent(text.clone()));
-    let (permissions, events) = (permissions.clone(), events.clone());
-    // The callback runs in the order of the messages, so after the turn's last update.
-    cx.send_request(PromptRequest::new(session.clone(), vec![ContentBlock::from(text)]))
+    let events = events.clone();
+    cx.send_request(SetSessionConfigOptionRequest::new(session.clone(), option, value))
         .on_receiving_result(async move |result| {
-            permissions.cancel_all()?;
-            events.chat(Update::TurnEnded(translate::turn_end(&result)));
-            if result.is_err_and(|error| error.code == ErrorCode::AUTH_REQUIRED) {
-                events.send(Event::LoginRequired);
-            }
+            events.send(match result {
+                Ok(response) => {
+                    Event::Options(translate::session_options(response.config_options))
+                }
+                Err(error) => Event::Notice(format!("The option was not changed: {error}")),
+            });
             Ok(())
         })
 }

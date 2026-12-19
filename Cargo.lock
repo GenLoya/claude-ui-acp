@@ -1014,6 +1014,7 @@ dependencies = [
  "gpui-component",
  "gpui-kit-assets",
  "gpui_platform",
+ "ignore",
  "serde",
  "serde_json",
  "similar",

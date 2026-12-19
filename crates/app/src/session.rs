@@ -6,7 +6,10 @@ use std::{
 };
 
 use agent_client_protocol::AcpAgentConfig;
-use domain::chat::{Chat, SessionState, TurnEnd, Update};
+use domain::{
+    chat::{Chat, SessionState, TurnEnd, Update},
+    options::{OptionKind, SessionOption},
+};
 use futures::{
     StreamExt as _,
     channel::mpsc::{UnboundedReceiver, UnboundedSender},
@@ -22,6 +25,8 @@ pub enum SessionEvent {
     Changed(Range<usize>),
     /// [`Chat::state`] has another value.
     StateChanged,
+    /// Something failed that the session survives.
+    Notice(String),
     /// The session cannot go on.
     Failed(String),
 }
@@ -31,6 +36,7 @@ pub struct Session {
     id: Option<String>,
     cwd: PathBuf,
     chat: Chat,
+    options: Vec<SessionOption>,
     commands: UnboundedSender<Command>,
     /// Dropping them stops the adapter.
     _tasks: Vec<Task<()>>,
@@ -60,7 +66,14 @@ impl Session {
                 }
             }
         });
-        Self { id: None, cwd, chat: Chat::default(), commands, _tasks: vec![receive] }
+        Self {
+            id: None,
+            cwd,
+            chat: Chat::default(),
+            options: Vec::new(),
+            commands,
+            _tasks: vec![receive],
+        }
     }
 
     pub fn id(&self) -> Option<&str> {
@@ -73,6 +86,24 @@ impl Session {
 
     pub fn chat(&self) -> &Chat {
         &self.chat
+    }
+
+    /// Empty until the adapter has sent them.
+    pub fn options(&self) -> &[SessionOption] {
+        &self.options
+    }
+
+    /// Sends a message, which joins the running turn if there is one.
+    pub fn prompt(&self, text: String) {
+        self.send(Command::Prompt(text));
+    }
+
+    pub fn stop(&self) {
+        self.send(Command::Cancel);
+    }
+
+    pub fn set_option(&self, option: String, value: String) {
+        self.send(Command::SetOption { option, value });
     }
 
     pub fn send(&self, command: Command) {
@@ -88,6 +119,18 @@ impl Session {
             }
             Event::Chat(update) => self.apply(update, cx),
             Event::Usage(_) => {}
+            Event::Options(options) => {
+                self.options = options;
+                cx.notify();
+            }
+            Event::Mode(mode) => {
+                let option = self.options.iter_mut().find(|option| option.kind == OptionKind::Mode);
+                if let Some(option) = option {
+                    option.current = mode;
+                    cx.notify();
+                }
+            }
+            Event::Notice(message) => cx.emit(SessionEvent::Notice(message)),
             Event::LoginRequired => {
                 cx.emit(SessionEvent::Failed("Claude Code needs a login".into()));
             }

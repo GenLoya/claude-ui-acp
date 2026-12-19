@@ -120,25 +120,31 @@ impl Workspace {
     }
 
     /// Shows `session` in a tab as soon as the adapter has opened it.
-    pub fn add_session(&mut self, owner: Owner, session: Entity<Session>, cx: &mut Context<Self>) {
-        let view = cx.new(|cx| ChatView::new(session.clone(), cx));
+    pub fn add_session(
+        &mut self,
+        owner: Owner,
+        session: Entity<Session>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.new(|cx| ChatView::new(session.clone(), window, cx));
         let subscriptions = [
-            cx.subscribe(&session, move |this, _, event, cx| match event {
+            cx.subscribe_in(&session, window, move |this, _, event, window, cx| match event {
                 SessionEvent::Opened { id } => {
                     let tab = state::Tab::Chat { owner: owner.clone(), session_id: id.clone() };
-                    this.open_tab(tab, cx);
+                    this.open_tab(tab, window, cx);
                 }
                 SessionEvent::StateChanged => cx.notify(),
-                SessionEvent::Failed(message) => {
+                SessionEvent::Notice(message) | SessionEvent::Failed(message) => {
                     this.notice = Some(message.clone().into());
                     cx.notify();
                 }
                 SessionEvent::Changed(_) => {}
             }),
-            cx.subscribe(&view, |this, view, event, cx| {
+            cx.subscribe_in(&view, window, |this, view, event, window, cx| {
                 let ChatEvent::OpenFile(path) = event;
                 let project = view.read(cx).session().read(cx).cwd().to_owned();
-                this.open_tab(state::Tab::File { project, path: path.clone() }, cx);
+                this.open_tab(state::Tab::File { project, path: path.clone() }, window, cx);
             }),
         ];
         self.chats.push(OpenChat { session, view, _subscriptions: subscriptions });
@@ -148,8 +154,22 @@ impl Workspace {
         self.chats.iter().find(|chat| chat.session.read(cx).id() == Some(session_id))
     }
 
-    fn open_tab(&mut self, tab: state::Tab, cx: &mut Context<Self>) {
+    /// Puts the focus in the active tab, so that keys never go to a closed one.
+    fn focus_active_tab(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let layout = &self.state.layout;
+        let chat = match layout.active_tab.and_then(|index| layout.tabs.get(index)) {
+            Some(state::Tab::Chat { session_id, .. }) => self.chat(session_id, cx),
+            _ => None,
+        };
+        match chat.map(|chat| chat.view.clone()) {
+            Some(view) => view.update(cx, |view, cx| view.focus_input(window, cx)),
+            None => window.focus(&self.focus, cx),
+        }
+    }
+
+    fn open_tab(&mut self, tab: state::Tab, window: &mut Window, cx: &mut Context<Self>) {
         self.state.layout.open_tab(tab);
+        self.focus_active_tab(window, cx);
         self.save(cx);
     }
 
@@ -163,13 +183,15 @@ impl Workspace {
         self.save(cx);
     }
 
-    fn activate_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn activate_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.state.layout.activate_tab(index);
+        self.focus_active_tab(window, cx);
         self.save(cx);
     }
 
-    fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.state.layout.close_tab(index);
+        self.focus_active_tab(window, cx);
         self.save(cx);
     }
 
@@ -234,10 +256,10 @@ impl Workspace {
                         .xsmall()
                         .icon(IconName::Close)
                         .tooltip("Close tab")
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |this, _, window, cx| {
                             // Otherwise the click also activates the tab.
                             cx.stop_propagation();
-                            this.close_tab(index, cx);
+                            this.close_tab(index, window, cx);
                         })),
                 ),
             )
@@ -289,7 +311,9 @@ impl Workspace {
                         layout.tabs.iter().enumerate().map(|(ix, tab)| self.render_tab(ix, tab, cx)),
                     )
                     .when_some(layout.active_tab, |bar, index| bar.selected_index(index))
-                    .on_click(cx.listener(|this, index: &usize, _, cx| this.activate_tab(*index, cx)))
+                    .on_click(cx.listener(|this, index: &usize, window, cx| {
+                        this.activate_tab(*index, window, cx);
+                    }))
                     .prefix(h_flex().px_1().child(
                         toggle("toggle-left", IconName::PanelLeft, "Toggle sidebar", layout.left_visible)
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_left(cx))),
@@ -359,9 +383,9 @@ impl Render for Workspace {
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &ToggleLeftPanel, _, cx| this.toggle_left(cx)))
             .on_action(cx.listener(|this, _: &ToggleRightPanel, _, cx| this.toggle_right(cx)))
-            .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 if let Some(index) = this.state.layout.active_tab {
-                    this.close_tab(index, cx);
+                    this.close_tab(index, window, cx);
                 }
             }))
             .size_full()
@@ -536,7 +560,11 @@ mod tests {
         let (commands, _) = unbounded();
         let session = cx.new(|cx| Session::new("/work".into(), commands, receiver, cx));
         let owner = Owner::Project("/work".into());
-        workspace.update(cx, |workspace, cx| workspace.add_session(owner.clone(), session, cx));
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.add_session(owner.clone(), session, window, cx);
+            });
+        });
         let send = |event, cx: &mut VisualTestContext| {
             events.unbounded_send(event).unwrap();
             settle(cx);
@@ -564,5 +592,14 @@ mod tests {
         let chat = state::Tab::Chat { owner, session_id: "s1".into() };
         let file = state::Tab::File { project: "/work".into(), path: "/work/a.rs".into() };
         assert_eq!((layout.tabs, layout.active_tab), (vec![chat, file], Some(1)));
+
+        // With the focus in the chat's input, the window's keys work before and after closing it.
+        click(cx, "tab-0");
+        cx.simulate_keystrokes(secondary!("w"));
+        settle(cx);
+        cx.simulate_keystrokes(secondary!("w"));
+        settle(cx);
+        let tabs = workspace.read_with(cx, |workspace, _| workspace.state.layout.tabs.len());
+        assert_eq!(tabs, 0);
     }
 }
