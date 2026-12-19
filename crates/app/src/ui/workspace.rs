@@ -12,7 +12,7 @@ use gpui::{
     Styled as _, Subscription, Window, actions, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    ActiveTheme as _, IconName, Selectable as _, Sizable as _,
+    ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     resizable::{ResizableState, h_resizable, resizable_panel},
@@ -232,19 +232,27 @@ impl Workspace {
 
     fn render_tab(&self, index: usize, tab: &state::Tab, cx: &Context<Self>) -> Tab {
         let label = tab_label(tab);
-        let working = match tab {
+        let state = match tab {
             state::Tab::Chat { session_id, .. } => self
                 .chat(session_id, cx)
-                .is_some_and(|chat| chat.session.read(cx).chat().state() == SessionState::Working),
-            state::Tab::File { .. } => false,
+                .map_or(SessionState::Idle, |chat| chat.session.read(cx).chat().state()),
+            state::Tab::File { .. } => SessionState::Idle,
+        };
+        let sign = match state {
+            SessionState::Working => Some(("working", Spinner::new().xsmall().into_any_element())),
+            SessionState::NeedsYou => Some((
+                "needs-you",
+                Icon::new(IconName::CircleAlert)
+                    .xsmall()
+                    .text_color(cx.theme().warning)
+                    .into_any_element(),
+            )),
+            SessionState::Idle | SessionState::Done | SessionState::Failed => None,
         };
         Tab::new()
-            .when(working, |tab| {
+            .when_some(sign, |tab, (name, icon)| {
                 tab.prefix(
-                    div()
-                        .pl_2()
-                        .debug_selector(|| format!("working-{index}"))
-                        .child(Spinner::new().xsmall()),
+                    div().pl_2().debug_selector(|| format!("{name}-{index}")).child(icon),
                 )
             })
             .label(label.clone())
@@ -584,6 +592,18 @@ mod tests {
             ..Default::default()
         };
         send(Event::Chat(Update::Tool(read)), cx);
+        let request = Update::PermissionRequested {
+            id: "p".into(),
+            tool: ToolUpdate { id: "t".into(), ..Default::default() },
+            options: Vec::new(),
+        };
+        send(Event::Chat(request), cx);
+        assert!(cx.debug_bounds("needs-you-0").is_some());
+        assert!(cx.debug_bounds("working-0").is_none());
+        let answered = Update::PermissionAnswered { id: "p".into(), option: "yes".into() };
+        send(Event::Chat(answered), cx);
+        assert!(cx.debug_bounds("needs-you-0").is_none());
+        assert!(cx.debug_bounds("working-0").is_some());
         send(Event::Chat(Update::TurnEnded(TurnEnd::Done)), cx);
         assert!(cx.debug_bounds("working-0").is_none());
 

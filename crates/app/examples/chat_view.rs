@@ -1,17 +1,14 @@
-//! Shows a real turn in the app's window, and allows every permission once:
+//! Shows a real turn in the app's window:
 //! `cargo run -p claude-ui --example chat_view -- <session-folder> <prompt>`
 //!
 //! It saves no app state.
 
 use claude_ui::{
-    adapters::acp::{Command, adapter_command},
-    session::{Session, SessionEvent},
+    adapters::acp::adapter_command,
+    session::Session,
     ui::workspace::{self, Workspace},
 };
-use domain::{
-    chat::{Answer, Entry},
-    state::{AppState, Owner},
-};
+use domain::state::{AppState, Owner};
 use gpui::{AppContext as _, WindowOptions};
 use gpui_component::{Root, Theme, ThemeMode};
 
@@ -32,22 +29,6 @@ fn main() {
         let adapter = adapter_command(None, std::env::var_os("PATH").as_deref());
         let session = cx.new(|cx| Session::open(adapter, folder.clone(), cx));
         session.read(cx).prompt(prompt);
-        cx.subscribe(&session, |session, event, cx| {
-            if !matches!(event, SessionEvent::StateChanged) {
-                return;
-            }
-            let session = session.read(cx);
-            for entry in session.chat().entries() {
-                if let Entry::Permission(permission) = entry
-                    && permission.answer == Answer::Waiting
-                    && let Some(option) = permission.options.iter().find(|option| option.allows)
-                {
-                    let (id, option) = (permission.id.clone(), option.id.clone());
-                    session.send(Command::Answer { id, option });
-                }
-            }
-        })
-        .detach();
 
         let window = cx.open_window(WindowOptions::default(), |window, cx| {
             let workspace = cx.new(|cx| {

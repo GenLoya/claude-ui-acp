@@ -18,7 +18,7 @@
 - [x] 3.2 ACP adapter module: process spawn and discovery, v1 client connection (`Client.v1()…connect_with`), fs read/write handlers, an extension translator for `quota/*` and the `_meta.claudeCode` subagent links, and errors that include the command and stderr; verify with an integration test (ignored by default) against a real adapter, plus a unit test of the translator on fixtures
 - [x] 3.3 Chat view: Markdown messages (`gpui-component::text`), collapsed thoughts, tool-call cards with collapsible diffs (`gpui-component::diff`), plan, clickable file paths, working indicator; verify manually against a real session
 - [x] 3.4 Input bar: send, `@` file mention picker, queued steering message, stop (ACP cancel), model and mode pickers from advertised options; verify manually that steer, stop and model switch work
-- [ ] 3.5 Inline permission prompts that answer with the selected option and drive the needs-you state; verify manually that a Bash command prompt resumes the turn after approval
+- [x] 3.5 Inline permission prompts that answer with the selected option and drive the needs-you state; verify manually that a Bash command prompt resumes the turn after approval
 - [ ] 3.6 Login-required and adapter-failure states in the chat tab; verify by running with a bogus adapter path and seeing the error with command and stderr
 - [ ] 3.7 Resume: list past sessions via `session/list` and reopen with `session/load`; verify that after an app restart a past session reopens with its history
 

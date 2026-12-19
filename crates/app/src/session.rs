@@ -98,6 +98,11 @@ impl Session {
         self.send(Command::Prompt(text));
     }
 
+    /// Answers the permission request `id` with one of its options.
+    pub fn answer(&self, id: String, option: String) {
+        self.send(Command::Answer { id, option });
+    }
+
     pub fn stop(&self) {
         self.send(Command::Cancel);
     }
@@ -106,7 +111,7 @@ impl Session {
         self.send(Command::SetOption { option, value });
     }
 
-    pub fn send(&self, command: Command) {
+    fn send(&self, command: Command) {
         // It fails only after the adapter ended, which the chat already shows.
         let _ = self.commands.unbounded_send(command);
     }

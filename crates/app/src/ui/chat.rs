@@ -234,9 +234,12 @@ impl ChatView {
             }
             Entry::Tool(tool) => self.render_tool(index, tool, row, cx).into_any_element(),
             Entry::Plan(steps) => render_plan(steps, cx).into_any_element(),
-            Entry::Permission(permission) => {
-                div().text_sm().text_color(muted).child(permission_text(permission)).into_any_element()
-            }
+            Entry::Permission(permission) => match permission_result(permission) {
+                Some(result) => {
+                    div().text_sm().text_color(muted).child(result).into_any_element()
+                }
+                None => self.render_permission(index, permission, cx).into_any_element(),
+            },
             Entry::Cancelled => {
                 div().text_sm().text_color(muted).child("Stopped").into_any_element()
             }
@@ -298,6 +301,54 @@ impl ChatView {
                         })),
                 )
             })
+    }
+
+    fn render_permission(
+        &self,
+        index: usize,
+        permission: &Permission,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        // The card of the tool call cuts a long command short.
+        let request = self.session.read(cx).chat().tool(&permission.tool_id);
+        v_flex()
+            .debug_selector(move || format!("permission-{index}"))
+            .px_3()
+            .py_2()
+            .gap_2()
+            .text_sm()
+            .border_1()
+            .border_color(cx.theme().warning)
+            .rounded(cx.theme().radius)
+            .child("Claude asks for your permission")
+            .children(request.map(|tool| {
+                div()
+                    .id(("permission-request", index))
+                    .max_h(px(MAX_BODY_HEIGHT))
+                    .overflow_y_scroll()
+                    .px_2()
+                    .py_1()
+                    .bg(cx.theme().secondary)
+                    .rounded(cx.theme().radius)
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .child(tool.title.clone())
+            }))
+            .child(h_flex().flex_wrap().gap_2().children(permission.options.iter().enumerate().map(
+                |(number, option)| {
+                    let id = SharedString::from(format!("answer-{index}-{number}"));
+                    let selector = id.to_string();
+                    let (permission, choice) = (permission.id.clone(), option.id.clone());
+                    div().debug_selector(move || selector).child(
+                        Button::new(id)
+                            .small()
+                            .when(option.allows, |button| button.primary())
+                            .label(option.name.clone())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.session.read(cx).answer(permission.clone(), choice.clone());
+                            })),
+                    )
+                },
+            )))
     }
 
     fn render_body(
@@ -460,15 +511,16 @@ fn render_plan(steps: &[PlanStep], cx: &App) -> impl IntoElement {
     }))
 }
 
-fn permission_text(permission: &Permission) -> String {
-    match &permission.answer {
-        Answer::Waiting => "Waiting for your permission".into(),
+/// `None` while the request waits for an answer.
+fn permission_result(permission: &Permission) -> Option<String> {
+    Some(match &permission.answer {
+        Answer::Waiting => return None,
         Answer::Chosen(id) => {
             let option = permission.options.iter().find(|option| option.id == *id);
             format!("You answered: {}", option.map_or(id, |option| &option.name))
         }
         Answer::Cancelled => "Permission request cancelled".into(),
-    }
+    })
 }
 
 #[derive(Debug, PartialEq)]
@@ -495,12 +547,12 @@ fn link_target(url: &str, cwd: &Path) -> LinkTarget {
 
 #[cfg(test)]
 mod tests {
-    use domain::chat::{Message, TurnEnd, ToolUpdate, Update};
-    use futures::channel::mpsc::{UnboundedSender, unbounded};
+    use domain::chat::{Message, PermissionOption, TurnEnd, ToolUpdate, Update};
+    use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
     use gpui::{ListOffset, Modifiers, TestAppContext, VisualTestContext, size};
 
     use super::*;
-    use crate::adapters::acp::Event;
+    use crate::adapters::acp::{Command, Event};
 
     #[test]
     fn links_lead_to_the_web_or_to_a_file() {
@@ -543,6 +595,7 @@ mod tests {
 
     struct Opened {
         files: Vec<PathBuf>,
+        commands: UnboundedReceiver<Command>,
         _subscription: Option<Subscription>,
     }
 
@@ -551,10 +604,10 @@ mod tests {
     ) -> (UnboundedSender<Event>, Entity<ChatView>, Entity<Opened>, &mut VisualTestContext) {
         cx.update(gpui_component::init);
         let (events, receiver) = unbounded();
-        let (commands, _) = unbounded();
-        let session = cx.new(|cx| Session::new("/work".into(), commands, receiver, cx));
+        let (sender, commands) = unbounded();
+        let session = cx.new(|cx| Session::new("/work".into(), sender, receiver, cx));
         let (view, cx) = cx.add_window_view(|window, cx| ChatView::new(session, window, cx));
-        let opened = cx.new(|_| Opened { files: Vec::new(), _subscription: None });
+        let opened = cx.new(|_| Opened { files: Vec::new(), commands, _subscription: None });
         opened.update(cx, |opened, cx| {
             opened._subscription = Some(cx.subscribe(&view, |this: &mut Opened, _, event, _| {
                 let ChatEvent::OpenFile(path) = event;
@@ -666,5 +719,43 @@ mod tests {
         settle(cx);
         say(&"line\n\n".repeat(100), cx);
         assert_eq!((top(cx).item_ix, top(cx).offset_in_item), (0, px(0.)));
+    }
+
+    #[gpui::test]
+    fn answers_a_permission_with_the_chosen_option(cx: &mut TestAppContext) {
+        let (events, _, opened, cx) = open(cx);
+        let send = |update, cx: &mut VisualTestContext| {
+            events.unbounded_send(Event::Chat(update)).unwrap();
+            settle(cx);
+        };
+        let option =
+            |id: &str, allows| PermissionOption { id: id.into(), name: id.into(), allows };
+        let request = |id: &str| Update::PermissionRequested {
+            id: id.into(),
+            tool: ToolUpdate { id: id.into(), title: Some("make".into()), ..Default::default() },
+            options: vec![option("yes", true), option("no", false)],
+        };
+        let answer = |id: &str, option: &str| Command::Answer { id: id.into(), option: option.into() };
+        let sent = |cx: &mut VisualTestContext| {
+            opened.update(cx, |opened, _| opened.commands.try_recv().ok())
+        };
+        send(Update::PromptSent("hi".into()), cx);
+        send(request("a"), cx);
+        send(request("b"), cx);
+
+        // Two requests at once are answered on their own, in any order.
+        click(cx, "answer-4-1");
+        assert_eq!(sent(cx), Some(answer("b", "no")));
+        send(Update::PermissionAnswered { id: "b".into(), option: "no".into() }, cx);
+        assert!(cx.debug_bounds("permission-4").is_none());
+        assert!(cx.debug_bounds("permission-2").is_some());
+
+        click(cx, "answer-2-0");
+        assert_eq!(sent(cx), Some(answer("a", "yes")));
+        assert_eq!(sent(cx), None);
+
+        // Nothing can be answered after the turn ends.
+        send(Update::TurnEnded(TurnEnd::Cancelled), cx);
+        assert!(cx.debug_bounds("permission-2").is_none());
     }
 }
