@@ -1,0 +1,33 @@
+{
+  "pools": [
+    {
+      "poolId": "plan",
+      "label": "Plan usage",
+      "state": "available",
+      "meters": [
+        {
+          "meterId": "five_hour",
+          "label": "5-hour limit",
+          "usedPercent": 6.3,
+          "window": "PT5H",
+          "resetsAt": "2026-12-19T10:10:00.000Z",
+          "status": "ok"
+        },
+        {
+          "meterId": "seven_day",
+          "label": "Weekly limit",
+          "usedPercent": 9.7,
+          "window": "P7D",
+          "resetsAt": "2026-12-21T01:00:00.000Z"
+        }
+      ]
+    },
+    {
+      "poolId": "extra_usage",
+      "label": "Extra usage",
+      "description": "Disabled",
+      "state": "unavailable",
+      "meters": []
+    }
+  ]
+}

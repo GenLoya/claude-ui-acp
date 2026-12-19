@@ -4,18 +4,18 @@
 
 - [x] 1.1 Create the Cargo workspace with `crates/domain` and `crates/app`, `.gitignore`, `rust-toolchain.toml` and a README with build/run steps; verify `cargo test -p domain` passes on an empty test
 - [ ] 1.2 Spike: add `gpui` and `gpui_platform` 0.3 as gpui.rs describes, plus `gpui-component` 1.0 with `tree-sitter-rust`; open a window with one `Editor` loaded from a `.rs` file; verify it builds and shows Rust highlighting on Windows (record the locked versions in the README)
-- [ ] 1.3 Spike: spawn the ACP adapter (discovery order from design §3), `initialize`, `session/new` in a temp folder, send "say hi", print streamed updates, then call `quota/status`; verify the transcript and quota JSON are printed (save them as test fixtures under `crates/app/tests/fixtures/acp/`)
+- [x] 1.3 Spike: spawn the ACP adapter (discovery order from design §3), `initialize`, `session/new` in a temp folder, send "say hi", print streamed updates, then call `quota/status`; verify the transcript and quota JSON are printed (save them as test fixtures under `crates/app/tests/fixtures/acp/`)
 
 ## 2. App shell and persistence (app-shell)
 
-- [ ] 2.1 Domain: `AppState` schema (projects, bots, reminders, settings, layout) with a `version` field, plus load/save with atomic rename and a refusal on unknown future versions; verify with unit tests for round-trip, corrupt-file and future-version cases
-- [ ] 2.2 Build the window layout: left sidebar, center tab strip, right panel with Git/Files tabs, status bar, toggles and resizable splits; verify manually that toggling panels resizes the center area
-- [ ] 2.3 Build the tab model (chat or file tabs: activate, reorder, close) and persist and restore open tabs, dropping missing files; verify with a test for the missing-file restore case and a manual restart check
+- [x] 2.1 Domain: `AppState` schema (projects, bots, reminders, settings, layout) with a `version` field, plus load/save with atomic rename and a refusal on unknown future versions; verify with unit tests for round-trip, corrupt-file and future-version cases
+- [x] 2.2 Build the window layout: left sidebar, center tab strip, right panel with Git/Files tabs, status bar, toggles and resizable splits; verify manually that toggling panels resizes the center area
+- [x] 2.3 Build the tab model (chat or file tabs: activate, reorder, close) and persist and restore open tabs, dropping missing files; verify with a test for the missing-file restore case and a manual restart check
 
 ## 3. Agent sessions (agent-sessions)
 
-- [ ] 3.1 Domain: `SessionState` transitions and the chat-entry reducer `apply(update)` covering message chunks, thoughts, tool calls with diffs, plan, permission request, turn end and cancel; verify with unit tests replaying the 1.3 fixtures
-- [ ] 3.2 ACP adapter module: process spawn and discovery, `ClientSideConnection`, fs read/write handlers, an extension translator for `quota/*` and `_subagent_status`, and errors that include the command and stderr; verify with an integration test (ignored by default) against a real adapter, plus a unit test of the translator on fixtures
+- [x] 3.1 Domain: `SessionState` transitions and the chat-entry reducer `apply(update)` covering message chunks, thoughts, tool calls with diffs, plan, permission request, turn end and cancel; verify with unit tests replaying the 1.3 fixtures
+- [ ] 3.2 ACP adapter module: process spawn and discovery, v1 client connection (`Client.v1()…connect_with`), fs read/write handlers, an extension translator for `quota/*` and the `_meta.sessionRead.subagents` status, and errors that include the command and stderr; verify with an integration test (ignored by default) against a real adapter, plus a unit test of the translator on fixtures
 - [ ] 3.3 Chat view: Markdown messages (`gpui-component::text`), collapsed thoughts, tool-call cards with collapsible diffs (`gpui-component::diff`), plan, clickable file paths, working indicator; verify manually against a real session
 - [ ] 3.4 Input bar: send, `@` file mention picker, queued steering message, stop (ACP cancel), model and mode pickers from advertised options; verify manually that steer, stop and model switch work
 - [ ] 3.5 Inline permission prompts that answer with the selected option and drive the needs-you state; verify manually that a Bash command prompt resumes the turn after approval
