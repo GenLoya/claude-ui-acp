@@ -20,14 +20,15 @@ use agent_client_protocol::{
         ConnectionTo, Responder,
         schema::{
             CancelNotification, ClientCapabilities, ContentBlock, FileSystemCapabilities,
-            Implementation, InitializeRequest, InitializeResponse, NewSessionRequest,
+            Implementation, InitializeRequest, InitializeResponse, ListSessionsRequest, LoadSessionRequest, NewSessionRequest,
             PromptRequest, ReadTextFileRequest, ReadTextFileResponse, RequestPermissionOutcome,
             RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
-            SessionId, SetSessionConfigOptionRequest, WriteTextFileRequest, WriteTextFileResponse,
+            SessionId, SystemPrompt, SetSessionConfigOptionRequest, WriteTextFileRequest, WriteTextFileResponse,
         },
     },
 };
-use domain::{chat::Update, options::SessionOption, usage::UsageWindow};
+use chrono::{DateTime, Utc};
+use domain::{chat::Update, options::{OptionKind, SessionOption}, usage::UsageWindow};
 use futures::{
     FutureExt as _, StreamExt as _,
     channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded},
@@ -55,9 +56,30 @@ pub enum Command {
     RefreshUsage,
 }
 
+/// The session that [`open_session`] opens.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Start {
+    New {
+        /// Added to Claude Code's own system prompt.
+        role: Option<String>,
+        model: Option<String>,
+    },
+    /// Reopens a past session, whose chat arrives before [`Event::Opened`].
+    Resume { session_id: String, role: Option<String> },
+}
+
+/// A session in Claude Code's own history.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PastSession {
+    pub id: String,
+    pub title: Option<String>,
+    pub updated_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Opened { session_id: String },
+    Title(String),
     Chat(Update),
     Usage(Vec<UsageWindow>),
     /// Every option of the session, with its active choice.
@@ -89,7 +111,7 @@ impl fmt::Display for Failure {
     }
 }
 
-/// Opens a new session in `cwd`.
+/// Opens a session in `cwd`.
 ///
 /// The returned future runs the session: spawn it on an executor. It ends when
 /// the command sender is dropped or after [`Event::Failed`]. Ending or dropping
@@ -97,10 +119,36 @@ impl fmt::Display for Failure {
 pub fn open_session(
     adapter: AcpAgentConfig,
     cwd: PathBuf,
+    start: Start,
 ) -> (UnboundedSender<Command>, UnboundedReceiver<Event>, impl Future<Output = ()> + Send) {
     let (command_sender, commands) = unbounded();
     let (event_sender, events) = unbounded();
-    (command_sender, events, run(adapter, cwd, commands, Events(event_sender)))
+    (command_sender, events, run(adapter, cwd, start, commands, Events(event_sender)))
+}
+
+/// Reads the past sessions of each folder, newest first, in an adapter process
+/// that runs only for this.
+pub async fn list_sessions(
+    adapter: AcpAgentConfig,
+    folders: Vec<PathBuf>,
+) -> Result<Vec<(PathBuf, Vec<PastSession>)>, Failure> {
+    let command = discovery::command_line(&adapter);
+    let (agent, stderr) = watched_agent(adapter);
+    Client
+        .v1()
+        .name("claude-ui")
+        .connect_with(agent, async move |cx: ConnectionTo<Agent>| {
+            initialize(&cx).await?;
+            let mut lists = Vec::new();
+            for folder in folders {
+                let request = ListSessionsRequest::new().cwd(folder.clone());
+                let response = cx.send_request(request).block_task().await?;
+                lists.push((folder, translate::past_sessions(response.sessions)));
+            }
+            Ok(lists)
+        })
+        .await
+        .map_err(|error| failure(command, &error, &stderr))
 }
 
 #[derive(Clone)]
@@ -117,13 +165,10 @@ impl Events {
     }
 }
 
-async fn run(
-    adapter: AcpAgentConfig,
-    cwd: PathBuf,
-    commands: UnboundedReceiver<Command>,
-    events: Events,
-) {
-    let command = discovery::command_line(&adapter);
+type StderrTail = Arc<Mutex<VecDeque<String>>>;
+
+/// The adapter, and the last lines that it will have written to stderr.
+fn watched_agent(adapter: AcpAgentConfig) -> (AcpAgent, StderrTail) {
     let stderr = Arc::new(Mutex::new(VecDeque::new()));
     let agent = AcpAgent::new(adapter).with_debug({
         let stderr = stderr.clone();
@@ -137,6 +182,18 @@ async fn run(
             }
         }
     });
+    (agent, stderr)
+}
+
+async fn run(
+    adapter: AcpAgentConfig,
+    cwd: PathBuf,
+    start: Start,
+    commands: UnboundedReceiver<Command>,
+    events: Events,
+) {
+    let command = discovery::command_line(&adapter);
+    let (agent, stderr) = watched_agent(adapter);
     let permissions = Permissions::default();
 
     let result = Client
@@ -188,7 +245,7 @@ async fn run(
         .connect_with(agent, {
             let events = events.clone();
             async move |cx: ConnectionTo<Agent>| {
-                serve(cx, cwd, commands, permissions, events).await
+                serve(cx, cwd, start, commands, permissions, events).await
             }
         })
         .await;
@@ -196,24 +253,19 @@ async fn run(
     match result {
         Ok(()) => {}
         Err(error) if error.code == ErrorCode::AUTH_REQUIRED => events.send(Event::LoginRequired),
-        Err(error) => {
-            let message = error.to_string();
-            let mut stderr = Vec::from(std::mem::take(&mut *stderr.lock().expect("stderr lock")));
-            // A nonzero exit already has its stderr in the message.
-            stderr.retain(|line| !message.contains(line.trim()));
-            events.send(Event::Failed(Failure { command, message, stderr: stderr.join("\n") }));
-        }
+        Err(error) => events.send(Event::Failed(failure(command, &error, &stderr))),
     }
 }
 
-/// Opens the session, then carries out commands until their sender is dropped.
-async fn serve(
-    cx: ConnectionTo<Agent>,
-    cwd: PathBuf,
-    mut commands: UnboundedReceiver<Command>,
-    permissions: Permissions,
-    events: Events,
-) -> Result<(), Error> {
+fn failure(command: String, error: &Error, stderr: &Mutex<VecDeque<String>>) -> Failure {
+    let message = error.to_string();
+    let mut stderr = Vec::from(std::mem::take(&mut *stderr.lock().expect("stderr lock")));
+    // A nonzero exit already has its stderr in the message.
+    stderr.retain(|line| !message.contains(line.trim()));
+    Failure { command, message, stderr: stderr.join("\n") }
+}
+
+async fn initialize(cx: &ConnectionTo<Agent>) -> Result<(), Error> {
     let files = FileSystemCapabilities::new().read_text_file(true).write_text_file(true);
     let initialized = cx
         .send_request(
@@ -223,14 +275,44 @@ async fn serve(
         )
         .block_task()
         .await?;
-    check_version(&initialized)?;
+    check_version(&initialized)
+}
 
-    let opened = cx.send_request(NewSessionRequest::new(cwd)).block_task().await?;
-    let session = opened.session_id;
+/// Opens the session, then carries out commands until their sender is dropped.
+async fn serve(
+    cx: ConnectionTo<Agent>,
+    cwd: PathBuf,
+    start: Start,
+    mut commands: UnboundedReceiver<Command>,
+    permissions: Permissions,
+    events: Events,
+) -> Result<(), Error> {
+    initialize(&cx).await?;
+
+    let prompt = |role: Option<String>| role.map(|role| SystemPrompt::new(vec![role.into()]));
+    let (session, options, model) = match start {
+        Start::New { role, model } => {
+            let request = NewSessionRequest::new(cwd).system_prompt(prompt(role));
+            let opened = cx.send_request(request).block_task().await?;
+            (opened.session_id, opened.config_options, model)
+        }
+        Start::Resume { session_id, role } => {
+            let session = SessionId::new(session_id);
+            let request =
+                LoadSessionRequest::new(session.clone(), cwd).system_prompt(prompt(role));
+            let opened = cx.send_request(request).block_task().await?;
+            (session, opened.config_options, None)
+        }
+    };
     events.send(Event::Opened { session_id: session.to_string() });
-    if let Some(options) = opened.config_options {
-        events.send(Event::Options(translate::session_options(options)));
+    let options = options.map(translate::session_options).unwrap_or_default();
+    if let Some(model) = model {
+        match options.iter().find(|option| option.kind == OptionKind::Model) {
+            Some(option) => set_option(&cx, &session, option.id.clone(), &model, &events)?,
+            None => events.send(Event::Notice("Claude Code offers no choice of model".into())),
+        }
     }
+    events.send(Event::Options(options));
     let turns = Turns { cx: cx.clone(), session, permissions, events, running: Arc::default() };
     let Turns { session, permissions, events, .. } = &turns;
     refresh_usage(&cx, events)?;
@@ -451,7 +533,7 @@ mod tests {
 
     /// All events of a session that gets no commands.
     fn events_of(adapter: AcpAgentConfig) -> Vec<Event> {
-        let (_commands, events, session) = open_session(adapter, "/".into());
+        let (_commands, events, session) = open_session(adapter, "/".into(), Start::New { role: None, model: None });
         futures::executor::block_on(async { futures::join!(session, events.collect()).1 })
     }
 
@@ -517,11 +599,29 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn lists_the_sessions_of_each_folder() {
+        let list = r#"next; answer '"result":{"sessions":[{"sessionId":"a","cwd":"/x","title":"T","updatedAt":"2026-12-19T10:00:00Z"},{"sessionId":"b","cwd":"/x"}]}'; next"#;
+        let lists =
+            futures::executor::block_on(list_sessions(fake_adapter("0.118.1", list), vec!["/x".into()]));
+        let lists = lists.unwrap();
+        assert_eq!(lists[0].0, Path::new("/x"));
+        let [a, b] = &lists[0].1[..] else { panic!("{lists:?}") };
+        assert_eq!((&*a.id, a.title.as_deref()), ("a", Some("T")));
+        assert_eq!(a.updated_at, Some("2026-12-19T10:00:00Z".parse().unwrap()));
+        assert_eq!((b.title.as_deref(), b.updated_at), (None, None));
+
+        let failure = futures::executor::block_on(list_sessions(script("exit 4"), vec![]));
+        assert!(failure.unwrap_err().to_string().contains("exit 4"));
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn an_adapter_that_dies_after_opening_fails() {
         // The usage request shows that the client has read the answer.
         let die = r#"next; answer '"result":{"sessionId":"s"}'; next; echo 'out of memory' >&2; exit 1"#;
         let events = events_of(fake_adapter("0.118.1", die));
-        let [Event::Opened { session_id }, Event::Failed(failure)] = &events[..] else {
+        let [Event::Opened { session_id }, Event::Options(_), Event::Failed(failure)] = &events[..]
+        else {
             panic!("{events:?}");
         };
         assert_eq!(session_id, "s");

@@ -162,6 +162,8 @@ pub enum RightTab {
 pub enum Tab {
     Chat { owner: Owner, session_id: String },
     File { project: PathBuf, path: PathBuf },
+    /// The changes of one file in the working tree, or the staged ones.
+    Diff { project: PathBuf, path: PathBuf, staged: bool },
 }
 
 impl Layout {
@@ -211,12 +213,12 @@ impl Layout {
     pub fn drop_missing_files(&mut self, exists: impl Fn(&Path) -> bool) {
         self.retain_tabs(|tab| match tab {
             Tab::File { path, .. } => exists(path),
-            Tab::Chat { .. } => true,
+            Tab::Chat { .. } | Tab::Diff { .. } => true,
         });
     }
 
     /// Keeps the active tab active, or else activates the one that takes its place.
-    fn retain_tabs(&mut self, mut keep: impl FnMut(&Tab) -> bool) {
+    pub(crate) fn retain_tabs(&mut self, mut keep: impl FnMut(&Tab) -> bool) {
         let active = self.active_tab;
         let mut kept_before_active = 0;
         let mut index = 0;

@@ -30,32 +30,32 @@
 
 ## 5. Bots (bots)
 
-- [ ] 5.1 Domain: Bot entity and validation (existing folder, non-empty name); verify with unit tests
+- [x] 5.1 Domain: Bot entity and validation (existing folder, non-empty name); verify with unit tests
 - [ ] 5.2 Bot create/edit/delete dialog (name, folder, role prompt, model, avatar) and Bots section items with state, last activity and a summary line; verify manually that create, edit and delete persist across restart
 - [ ] 5.3 Bot chat: start with `systemPrompt` append and the bot's model, resume the primary session, "New chat" switches the primary, and deleting a bot stops its session; verify manually that the role applies without appearing as a user message
 
 ## 6. Usage limits (usage-limits)
 
-- [ ] 6.1 Domain: `UsageWindow` set from quota status, expiry when the reset passes, countdown formatting ("2h 59m", "5d 12h") and warning/exhausted levels; verify with unit tests including the expired-window case
+- [x] 6.1 Domain: `UsageWindow` set from quota status, expiry when the reset passes, countdown formatting ("2h 59m", "5d 12h") and warning/exhausted levels; verify with unit tests including the expired-window case
 - [ ] 6.2 Status bar meters with tooltip of the exact reset time, a "limits unavailable" item, a refresh action, a 1-minute tick, and wiring to `quota/status` on connect and `quota/status_update` pushes; verify against the 1.3 fixture and a live subscription login
 
 ## 7. Subagents (subagents)
 
-- [ ] 7.1 Domain: parse and write subagent definition files (frontmatter plus body, unknown keys preserved, malformed reported with a reason); verify with unit tests including round-trip and malformed cases
+- [x] 7.1 Domain: parse and write subagent definition files (frontmatter plus body, unknown keys preserved, malformed reported with a reason); verify with unit tests including round-trip and malformed cases
 - [ ] 7.2 Subagents view listing user and project scope, with create (name-clash refusal), edit, delete with confirm, open raw file, and live reload via the watcher; verify manually that a file created in `.claude/agents` from outside appears in the list
 - [ ] 7.3 Nested subagent blocks in chat (type, description, state, tool activity, collapsed result) and a running-subagent count on the tab; verify by asking a session to run a subagent and checking that the block changes from running to done
 
 ## 8. Notifications and reminders (notifications)
 
-- [ ] 8.1 Domain: notification decision rules (event kind toggles, mute, focused-chat suppression) and the unseen/needs-you markers; verify with unit tests for each suppression rule
+- [x] 8.1 Domain: notification decision rules (event kind toggles, mute, focused-chat suppression) and the unseen/needs-you markers; verify with unit tests for each suppression rule
 - [ ] 8.2 Notifier adapter: WinRT toasts with activation routing to focus the window and open the target, and `notify-rust` elsewhere; verify manually on Windows that a background permission request raises a toast and clicking it opens the chat
 - [ ] 8.3 Sidebar needs-you markers and the Projects header count, cleared on open; plus a notification settings panel; verify manually
-- [ ] 8.4 Domain: reminder schedules (one-off, daily, weekly on weekdays) with `next_fire` and missed-on-launch handling; verify with unit tests including the Monday/Friday case and DST edges
+- [x] 8.4 Domain: reminder schedules (one-off, daily, weekly on weekdays) with `next_fire` and missed-on-launch handling; verify with unit tests including the Monday/Friday case and DST edges
 - [ ] 8.5 Reminders UI (create/edit/enable/disable/delete, optional project or bot link), a single timer armed to the earliest fire, missed reminders raised on launch; verify manually with a reminder 1 minute out and one missed across a restart
 
 ## 9. Git panel (git-panel)
 
-- [ ] 9.1 Git adapter: parse porcelain v2 status and numstat, branch or detached short id, and stage/unstage/discard (`clean` for untracked)/commit with stderr surfaced; verify with tests against a temp repo created in the test
+- [x] 9.1 Git adapter: parse porcelain v2 status and numstat, branch or detached short id, and stage/unstage/discard (`clean` for untracked)/commit with stderr surfaced; verify with tests against a temp repo created in the test
 - [ ] 9.2 Git panel UI: working-tree and staged lists with counts, per-file and all actions, discard confirmation, commit box with Ctrl/Cmd+Enter and disabled state, error display, not-a-repo state, and debounced refresh on watch events; verify manually that an agent edit shows up within 2 s and a commit clears the staged list
 - [ ] 9.3 Read-only diff tab opened from a change entry; verify manually that it shows the diff against the index
 

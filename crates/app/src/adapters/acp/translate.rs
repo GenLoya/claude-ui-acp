@@ -8,7 +8,7 @@ use agent_client_protocol::{
     v1::schema::{
         ConfigOptionUpdate, ContentBlock, ContentChunk, Meta, PermissionOptionKind, PlanEntryStatus, PromptResponse,
         RequestPermissionRequest, SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
-        SessionConfigSelectOptions, SessionNotification, SessionUpdate, StopReason, ToolCallContent,
+        SessionConfigSelectOptions, SessionInfo, SessionNotification, SessionUpdate, StopReason, ToolCallContent,
         ToolCallStatus, ToolCallUpdate, ToolKind as AcpToolKind,
     },
 };
@@ -24,7 +24,7 @@ use domain::{
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::Event;
+use super::{Event, PastSession};
 
 /// The agent type that Claude Code uses when a launch names none.
 const DEFAULT_SUBAGENT: &str = "general-purpose";
@@ -39,6 +39,9 @@ pub fn notification(method: &str, params: &Value) -> Option<Event> {
                 }
                 SessionUpdate::CurrentModeUpdate(update) => {
                     Some(Event::Mode(update.current_mode_id.to_string()))
+                }
+                SessionUpdate::SessionInfoUpdate(update) => {
+                    update.title.take().map(Event::Title)
                 }
                 update => session_update(update).map(Event::Chat),
             },
@@ -79,6 +82,15 @@ fn session_update(update: SessionUpdate) -> Option<Update> {
         )),
         _ => None,
     }
+}
+
+pub fn past_sessions(sessions: Vec<SessionInfo>) -> Vec<PastSession> {
+    let translate = |session: SessionInfo| PastSession {
+        id: session.session_id.to_string(),
+        title: session.title.filter(|title| !title.trim().is_empty()),
+        updated_at: session.updated_at.and_then(|time| time.parse().ok()),
+    };
+    sessions.into_iter().map(translate).collect()
 }
 
 /// The model and mode options, which are the ones the app shows.
@@ -300,7 +312,7 @@ mod tests {
                         chat.apply(update);
                     }
                     Some(Event::Usage(windows)) => usage.push(windows),
-                    Some(Event::Mode(_) | Event::Options(_)) | None => {}
+                    Some(Event::Mode(_) | Event::Options(_) | Event::Title(_)) | None => {}
                     Some(event) => panic!("{event:?}"),
                 },
                 Some(_) => {}

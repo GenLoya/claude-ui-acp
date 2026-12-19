@@ -72,7 +72,7 @@ impl Render for DraggedTab {
 fn tab_label(tab: &state::Tab) -> SharedString {
     match tab {
         state::Tab::Chat { .. } => "Chat".into(),
-        state::Tab::File { path, .. } => {
+        state::Tab::File { path, .. } | state::Tab::Diff { path, .. } => {
             path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned().into()
         }
     }
@@ -236,7 +236,7 @@ impl Workspace {
             state::Tab::Chat { session_id, .. } => self
                 .chat(session_id, cx)
                 .map_or(SessionState::Idle, |chat| chat.session.read(cx).chat().state()),
-            state::Tab::File { .. } => SessionState::Idle,
+            state::Tab::File { .. } | state::Tab::Diff { .. } => SessionState::Idle,
         };
         let sign = match state {
             SessionState::Working => Some(("working", Spinner::new().xsmall().into_any_element())),
@@ -293,7 +293,7 @@ impl Workspace {
         let text: SharedString = match tab {
             None => "Add a project to get started".into(),
             Some(state::Tab::Chat { session_id, .. }) => format!("Session {session_id}").into(),
-            Some(state::Tab::File { path, .. }) => path.display().to_string().into(),
+            Some(state::Tab::File { path, .. } | state::Tab::Diff { path, .. }) => path.display().to_string().into(),
         };
         v_flex()
             .size_full()

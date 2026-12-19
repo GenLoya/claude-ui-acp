@@ -1,7 +1,7 @@
 //! Drives the real Claude Code adapter. It needs a login and uses some quota:
 //! `cargo test -p claude-ui --test acp_adapter -- --ignored`
 
-use claude_ui::adapters::acp::{Command, Event, adapter_command, open_session};
+use claude_ui::adapters::acp::{Command, Event, Start, adapter_command, open_session};
 use domain::{
     chat::{Chat, Entry, SessionState, Update},
     options::{OptionKind, SessionOption},
@@ -25,7 +25,7 @@ impl Watched {
             }
             Event::Options(options) => self.options = options.clone(),
             Event::LoginRequired | Event::Notice(_) | Event::Failed(_) => panic!("{event:?}"),
-            Event::Opened { .. } | Event::Usage(_) | Event::Mode(_) => {}
+            Event::Opened { .. } | Event::Title(_) | Event::Usage(_) | Event::Mode(_) => {}
         }
         event
     }
@@ -50,7 +50,11 @@ fn switches_the_model_asks_permission_steers_and_stops() {
     let made = folder.path().join("made.txt");
 
     let adapter = adapter_command(None, std::env::var_os("PATH").as_deref());
-    let (commands, events, session) = open_session(adapter, folder.path().into());
+    let (commands, events, session) = open_session(
+        adapter,
+        folder.path().into(),
+        Start::New { role: None, model: None },
+    );
     let send = move |command| commands.unbounded_send(command).unwrap();
 
     let drive = async {

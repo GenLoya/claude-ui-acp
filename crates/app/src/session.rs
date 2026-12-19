@@ -16,7 +16,7 @@ use futures::{
 };
 use gpui::{AppContext as _, Context, EventEmitter, Task};
 
-use crate::adapters::acp::{Command, Event, open_session};
+use crate::adapters::acp::{Command, Event, Start, open_session};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SessionEvent {
@@ -47,7 +47,7 @@ impl EventEmitter<SessionEvent> for Session {}
 impl Session {
     /// Starts an adapter process with a new session in `cwd`.
     pub fn open(adapter: AcpAgentConfig, cwd: PathBuf, cx: &mut Context<Self>) -> Self {
-        let (commands, events, process) = open_session(adapter, cwd.clone());
+        let (commands, events, process) = open_session(adapter, cwd.clone(), Start::New { role: None, model: None });
         let mut session = Self::new(cwd, commands, events, cx);
         session._tasks.push(cx.background_spawn(process));
         session
@@ -123,7 +123,7 @@ impl Session {
                 cx.emit(SessionEvent::Opened { id: session_id });
             }
             Event::Chat(update) => self.apply(update, cx),
-            Event::Usage(_) => {}
+            Event::Usage(_) | Event::Title(_) => {}
             Event::Options(options) => {
                 self.options = options;
                 cx.notify();
