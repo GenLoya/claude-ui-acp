@@ -1,10 +1,8 @@
-mod ui;
-
 use domain::state::{AppState, StateError};
 use gpui::{AppContext as _, SharedString, TitlebarOptions, WindowOptions};
 use gpui_component::{Root, Theme, ThemeMode};
 
-use ui::workspace::{self, Workspace};
+use claude_ui::ui::workspace::{self, Workspace};
 
 fn main() {
     let path = dirs::config_dir().map(|dir| dir.join("claude-ui").join("state.json"));

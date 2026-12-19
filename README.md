@@ -13,7 +13,8 @@ Personal native desktop GUI for Claude Code, built with Rust and [GPUI](https://
 ```sh
 cargo run -p claude-ui      # the app
 cargo test -p domain        # fast domain tests
-cargo test -p claude-ui     # UI tests, without opening windows
+cargo test -p claude-ui     # UI and adapter tests, without opening windows or using quota
+cargo test -p claude-ui --test acp_adapter -- --ignored   # two short turns with the real adapter
 ```
 
 ## Locked versions
@@ -31,7 +32,7 @@ cargo test -p claude-ui     # UI tests, without opening windows
 
 ```sh
 cargo run -p claude-ui --example editor_spike -- <file.rs>
-cargo run -p claude-ui --example acp_spike -- <session-folder> <output-folder>   # runs one short Claude turn
+cargo run -p claude-ui --example acp_spike -- <session-folder> <output-folder> [prompt]   # runs one Claude turn and allows what it asks
 ```
 
 The ACP spike uses `CLAUDE_UI_ACP_ADAPTER` as the adapter path when it is set.

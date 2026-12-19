@@ -47,6 +47,11 @@ pub struct ToolCall {
     pub content: Vec<ToolContent>,
     /// The files the call works on.
     pub locations: Vec<PathBuf>,
+    /// The agent type, when this call launches a subagent. The call's title is
+    /// then the subagent's description, and its status the subagent's state.
+    pub subagent: Option<String>,
+    /// The call that launched the subagent that made this call.
+    pub parent: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -95,6 +100,8 @@ pub struct ToolUpdate {
     pub status: Option<ToolStatus>,
     pub content: Option<Vec<ToolContent>>,
     pub locations: Option<Vec<PathBuf>>,
+    pub subagent: Option<String>,
+    pub parent: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -229,6 +236,8 @@ impl Chat {
             status: ToolStatus::default(),
             content: Vec::new(),
             locations: Vec::new(),
+            subagent: None,
+            parent: None,
         };
         tool.update(update);
         self.entries.push(Entry::Tool(tool));
@@ -310,7 +319,7 @@ impl Message {
 
 impl ToolCall {
     fn update(&mut self, update: ToolUpdate) {
-        let ToolUpdate { id: _, title, kind, status, content, locations } = update;
+        let ToolUpdate { id: _, title, kind, status, content, locations, subagent, parent } = update;
         if let Some(title) = title {
             self.title = title;
         }
@@ -325,6 +334,12 @@ impl ToolCall {
         }
         if let Some(locations) = locations {
             self.locations = locations;
+        }
+        if subagent.is_some() {
+            self.subagent = subagent;
+        }
+        if parent.is_some() {
+            self.parent = parent;
         }
     }
 }
@@ -461,6 +476,8 @@ mod tests {
                 status: ToolStatus::Done,
                 content: vec![diff],
                 locations: vec!["/work/a.rs".into()],
+                subagent: None,
+                parent: None,
             })
         );
     }

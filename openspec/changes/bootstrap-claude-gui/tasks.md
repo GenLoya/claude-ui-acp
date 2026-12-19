@@ -15,7 +15,7 @@
 ## 3. Agent sessions (agent-sessions)
 
 - [x] 3.1 Domain: `SessionState` transitions and the chat-entry reducer `apply(update)` covering message chunks, thoughts, tool calls with diffs, plan, permission request, turn end and cancel; verify with unit tests replaying the 1.3 fixtures
-- [ ] 3.2 ACP adapter module: process spawn and discovery, v1 client connection (`Client.v1()…connect_with`), fs read/write handlers, an extension translator for `quota/*` and the `_meta.sessionRead.subagents` status, and errors that include the command and stderr; verify with an integration test (ignored by default) against a real adapter, plus a unit test of the translator on fixtures
+- [x] 3.2 ACP adapter module: process spawn and discovery, v1 client connection (`Client.v1()…connect_with`), fs read/write handlers, an extension translator for `quota/*` and the `_meta.claudeCode` subagent links, and errors that include the command and stderr; verify with an integration test (ignored by default) against a real adapter, plus a unit test of the translator on fixtures
 - [ ] 3.3 Chat view: Markdown messages (`gpui-component::text`), collapsed thoughts, tool-call cards with collapsible diffs (`gpui-component::diff`), plan, clickable file paths, working indicator; verify manually against a real session
 - [ ] 3.4 Input bar: send, `@` file mention picker, queued steering message, stop (ACP cancel), model and mode pickers from advertised options; verify manually that steer, stop and model switch work
 - [ ] 3.5 Inline permission prompts that answer with the selected option and drive the needs-you state; verify manually that a Bash command prompt resumes the turn after approval

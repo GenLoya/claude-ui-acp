@@ -1,6 +1,8 @@
 //! Spike (task 1.3): drives the Claude Code ACP adapter through one short turn.
 //!
-//! Usage: `acp_spike <session-cwd> <output-dir>`
+//! Usage: `acp_spike <session-cwd> <output-dir> [prompt]`
+//!
+//! The session asks before each change, and the spike allows every request once.
 //!
 //! Prints every JSON-RPC line and writes `transcript.jsonl` and `quota_status.json`
 //! to the output directory. The raw transcript can hold account data and local
@@ -16,44 +18,33 @@ use std::{
 };
 
 use agent_client_protocol::{
-    AcpAgent, AcpAgentConfig, Agent, Client, LineDirection, UntypedMessage,
+    AcpAgent, Agent, Client, LineDirection, UntypedMessage,
     schema::ProtocolVersion,
     v1::{
         ConnectionTo,
         schema::{
-            ContentBlock, InitializeRequest, NewSessionRequest, PromptRequest,
-            RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+            ContentBlock, InitializeRequest, NewSessionRequest, PermissionOptionKind,
+            PromptRequest, RequestPermissionOutcome, RequestPermissionRequest,
+            RequestPermissionResponse, SelectedPermissionOutcome, SetSessionModeRequest,
             TextContent,
         },
     },
 };
+use claude_ui::adapters::acp::adapter_command;
 use serde_json::{Value, json};
-
-/// Configured path, then `claude-agent-acp` on PATH, then `npx` (design §3).
-fn adapter() -> AcpAgentConfig {
-    if let Some(path) = env::var_os("CLAUDE_UI_ACP_ADAPTER") {
-        return AcpAgentConfig::new(PathBuf::from(path));
-    }
-    let exe = format!("claude-agent-acp{}", env::consts::EXE_SUFFIX);
-    let on_path = env::var_os("PATH")
-        .and_then(|paths| env::split_paths(&paths).map(|dir| dir.join(&exe)).find(|p| p.is_file()));
-    match on_path {
-        Some(path) => AcpAgentConfig::new(path),
-        None => AcpAgentConfig::new(if cfg!(windows) { "npx.cmd" } else { "npx" })
-            .args(["-y", "@agentclientprotocol/claude-agent-acp"]),
-    }
-}
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = env::args_os().skip(1).map(PathBuf::from);
     let (Some(cwd), Some(out)) = (args.next(), args.next()) else {
         return Err("usage: acp_spike <session-cwd> <output-dir>".into());
     };
+    let prompt = args.next().map_or("say hi".into(), |text| text.to_string_lossy().into_owned());
     let cwd = std::path::absolute(cwd)?;
     fs::create_dir_all(&cwd)?;
     fs::create_dir_all(&out)?;
 
-    let config = adapter();
+    let configured = env::var_os("CLAUDE_UI_ACP_ADAPTER").map(PathBuf::from);
+    let config = adapter_command(configured.as_deref(), env::var_os("PATH").as_deref());
     println!("adapter: {} {:?}", config.command().display(), config.arguments());
 
     let transcript = Mutex::new(File::create(out.join("transcript.jsonl"))?);
@@ -75,8 +66,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             .v1()
             .name("claude-ui-spike")
             .on_receive_request(
-                async move |_: RequestPermissionRequest, responder, _cx| {
-                    responder.respond(RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled))
+                async move |request: RequestPermissionRequest, responder, _cx| {
+                    let allow = request
+                        .options
+                        .iter()
+                        .find(|option| option.kind == PermissionOptionKind::AllowOnce);
+                    let outcome = match allow {
+                        Some(option) => RequestPermissionOutcome::Selected(
+                            SelectedPermissionOutcome::new(option.option_id.clone()),
+                        ),
+                        None => RequestPermissionOutcome::Cancelled,
+                    };
+                    responder.respond(RequestPermissionResponse::new(outcome))
                 },
                 agent_client_protocol::on_receive_request!(),
             )
@@ -88,10 +89,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             .connect_with(agent, async move |cx: ConnectionTo<Agent>| {
                 cx.send_request(InitializeRequest::new(ProtocolVersion::V1)).block_task().await?;
                 let session = cx.send_request(NewSessionRequest::new(cwd)).block_task().await?;
+                cx.send_request(SetSessionModeRequest::new(session.session_id.clone(), "default"))
+                    .block_task()
+                    .await?;
                 let turn = cx
                     .send_request(PromptRequest::new(
                         session.session_id,
-                        vec![ContentBlock::Text(TextContent::new("say hi"))],
+                        vec![ContentBlock::Text(TextContent::new(prompt))],
                     ))
                     .block_task()
                     .await?;
