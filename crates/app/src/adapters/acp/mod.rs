@@ -426,7 +426,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_adapter_that_dies_after_opening_fails() {
-        let die = r#"next; answer '"result":{"sessionId":"s"}'; echo 'out of memory' >&2; exit 1"#;
+        // The usage request shows that the client has read the answer.
+        let die = r#"next; answer '"result":{"sessionId":"s"}'; next; echo 'out of memory' >&2; exit 1"#;
         let events = events_of(fake_adapter("0.118.1", die));
         let [Event::Opened { session_id }, Event::Failed(failure)] = &events[..] else {
             panic!("{events:?}");

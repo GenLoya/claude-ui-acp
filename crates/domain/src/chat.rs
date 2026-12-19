@@ -1,6 +1,6 @@
 //! A session's chat: its entries and state, built by [`Chat::apply`] from updates.
 
-use std::path::PathBuf;
+use std::{ops::Range, path::PathBuf};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SessionState {
@@ -182,7 +182,25 @@ impl Chat {
         })
     }
 
-    pub fn apply(&mut self, update: Update) {
+    /// Returns the entries that may have changed, including new ones at the end.
+    pub fn apply(&mut self, update: Update) -> Range<usize> {
+        let first = match &update {
+            Update::Tool(tool) | Update::PermissionRequested { tool, .. } => {
+                self.entries.iter().position(
+                    |entry| matches!(entry, Entry::Tool(known) if known.id == tool.id),
+                )
+            }
+            Update::Plan(_) => self.plan_index(),
+            Update::PermissionAnswered { id, .. } => self.entries.iter().position(
+                |entry| matches!(entry, Entry::Permission(permission) if permission.id == *id),
+            ),
+            Update::TurnEnded(_) => Some(0),
+            Update::UserChunk(_) | Update::AgentChunk(_) | Update::ThoughtChunk(_) => {
+                self.entries.len().checked_sub(1)
+            }
+            Update::PromptSent(_) => None,
+        };
+        let first = first.unwrap_or(self.entries.len());
         match update {
             Update::PromptSent(text) => {
                 self.entries.push(Entry::User(Message { id: None, text }));
@@ -218,6 +236,7 @@ impl Chat {
             Update::PermissionAnswered { id, option } => self.answer(&id, option),
             Update::TurnEnded(end) => self.end_turn(end),
         }
+        first..self.entries.len()
     }
 
     fn update_tool(&mut self, update: ToolUpdate) {
@@ -244,19 +263,18 @@ impl Chat {
     }
 
     fn set_plan(&mut self, steps: Vec<PlanStep>) {
-        let current = self
-            .entries
-            .iter_mut()
-            .rev()
-            .take_while(|entry| !matches!(entry, Entry::User(_)))
-            .find_map(|entry| match entry {
-                Entry::Plan(plan) => Some(plan),
-                _ => None,
-            });
-        match current {
-            Some(plan) => *plan = steps,
+        match self.plan_index() {
+            Some(index) => self.entries[index] = Entry::Plan(steps),
             None => self.entries.push(Entry::Plan(steps)),
         }
+    }
+
+    /// The plan of the current turn.
+    fn plan_index(&self) -> Option<usize> {
+        let turn = self.entries.iter().rposition(|entry| matches!(entry, Entry::User(_)));
+        let turn = turn.unwrap_or(0);
+        let plan = self.entries[turn..].iter().position(|entry| matches!(entry, Entry::Plan(_)));
+        plan.map(|index| turn + index)
     }
 
     fn answer(&mut self, id: &str, option: String) {
@@ -372,7 +390,13 @@ mod tests {
 
     fn chat(updates: impl IntoIterator<Item = Update>) -> Chat {
         let mut chat = Chat::default();
-        updates.into_iter().for_each(|update| chat.apply(update));
+        for update in updates {
+            let before = chat.clone();
+            let changed = chat.apply(update);
+            // Nothing outside the returned range changed.
+            assert_eq!(before.entries[..changed.start], chat.entries[..changed.start]);
+            assert_eq!(changed.end, chat.entries.len());
+        }
         chat
     }
 

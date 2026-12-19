@@ -252,7 +252,9 @@ mod tests {
                     assert_eq!(chat.state(), SessionState::NeedsYou);
                 }
                 Some(method) if line["from"] == "agent" => match notification(method, params) {
-                    Some(Event::Chat(update)) => chat.apply(update),
+                    Some(Event::Chat(update)) => {
+                        chat.apply(update);
+                    }
                     Some(Event::Usage(windows)) => usage.push(windows),
                     Some(event) => panic!("{event:?}"),
                     None => {}

@@ -2,21 +2,28 @@
 
 use std::path::PathBuf;
 
-use domain::state::{self, AppState, RightTab};
+use domain::{
+    chat::SessionState,
+    state::{self, AppState, Owner, RightTab},
+};
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     KeyBinding, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, actions, div, prelude::FluentBuilder as _, px,
+    Styled as _, Subscription, Window, actions, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, IconName, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     resizable::{ResizableState, h_resizable, resizable_panel},
+    spinner::Spinner,
     status_bar::StatusBar,
     tab::{Tab, TabBar},
     v_flex,
 };
+
+use super::chat::{ChatEvent, ChatView};
+use crate::session::{Session, SessionEvent};
 
 actions!(workspace, [ToggleLeftPanel, ToggleRightPanel, CloseTab]);
 
@@ -71,8 +78,16 @@ fn tab_label(tab: &state::Tab) -> SharedString {
     }
 }
 
+/// A session that runs in this window, with or without a tab.
+struct OpenChat {
+    session: Entity<Session>,
+    view: Entity<ChatView>,
+    _subscriptions: [Subscription; 2],
+}
+
 pub struct Workspace {
     state: AppState,
+    chats: Vec<OpenChat>,
     /// Where `state` is saved. `None` keeps it in memory only.
     path: Option<PathBuf>,
     /// A problem with the state file, shown in the status bar.
@@ -93,7 +108,8 @@ impl Workspace {
         let focus = cx.focus_handle();
         // Key bindings only reach the workspace while focus is inside it.
         window.focus(&focus, cx);
-        Self { state, path, notice, panels: cx.new(|_| ResizableState::default()), focus }
+        let panels = cx.new(|_| ResizableState::default());
+        Self { state, chats: Vec::new(), path, notice, panels, focus }
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -101,6 +117,40 @@ impl Workspace {
             self.notice = self.state.save(path).err().map(|error| error.to_string().into());
         }
         cx.notify();
+    }
+
+    /// Shows `session` in a tab as soon as the adapter has opened it.
+    pub fn add_session(&mut self, owner: Owner, session: Entity<Session>, cx: &mut Context<Self>) {
+        let view = cx.new(|cx| ChatView::new(session.clone(), cx));
+        let subscriptions = [
+            cx.subscribe(&session, move |this, _, event, cx| match event {
+                SessionEvent::Opened { id } => {
+                    let tab = state::Tab::Chat { owner: owner.clone(), session_id: id.clone() };
+                    this.open_tab(tab, cx);
+                }
+                SessionEvent::StateChanged => cx.notify(),
+                SessionEvent::Failed(message) => {
+                    this.notice = Some(message.clone().into());
+                    cx.notify();
+                }
+                SessionEvent::Changed(_) => {}
+            }),
+            cx.subscribe(&view, |this, view, event, cx| {
+                let ChatEvent::OpenFile(path) = event;
+                let project = view.read(cx).session().read(cx).cwd().to_owned();
+                this.open_tab(state::Tab::File { project, path: path.clone() }, cx);
+            }),
+        ];
+        self.chats.push(OpenChat { session, view, _subscriptions: subscriptions });
+    }
+
+    fn chat(&self, session_id: &str, cx: &App) -> Option<&OpenChat> {
+        self.chats.iter().find(|chat| chat.session.read(cx).id() == Some(session_id))
+    }
+
+    fn open_tab(&mut self, tab: state::Tab, cx: &mut Context<Self>) {
+        self.state.layout.open_tab(tab);
+        self.save(cx);
     }
 
     fn toggle_left(&mut self, cx: &mut Context<Self>) {
@@ -160,7 +210,21 @@ impl Workspace {
 
     fn render_tab(&self, index: usize, tab: &state::Tab, cx: &Context<Self>) -> Tab {
         let label = tab_label(tab);
+        let working = match tab {
+            state::Tab::Chat { session_id, .. } => self
+                .chat(session_id, cx)
+                .is_some_and(|chat| chat.session.read(cx).chat().state() == SessionState::Working),
+            state::Tab::File { .. } => false,
+        };
         Tab::new()
+            .when(working, |tab| {
+                tab.prefix(
+                    div()
+                        .pl_2()
+                        .debug_selector(|| format!("working-{index}"))
+                        .child(Spinner::new().xsmall()),
+                )
+            })
             .label(label.clone())
             .debug_selector(|| format!("tab-{index}"))
             .suffix(
@@ -187,14 +251,27 @@ impl Workspace {
             }))
     }
 
-    /// The active tab's content. The chat and editor views are not built yet.
-    fn render_tab_content(&self) -> SharedString {
+    /// The active tab's content. Past sessions and the editor are not built yet.
+    fn render_tab_content(&self, cx: &Context<Self>) -> AnyElement {
         let layout = &self.state.layout;
-        match layout.active_tab.and_then(|index| layout.tabs.get(index)) {
+        let tab = layout.active_tab.and_then(|index| layout.tabs.get(index));
+        if let Some(state::Tab::Chat { session_id, .. }) = tab
+            && let Some(chat) = self.chat(session_id, cx)
+        {
+            return chat.view.clone().into_any_element();
+        }
+        let text: SharedString = match tab {
             None => "Add a project to get started".into(),
             Some(state::Tab::Chat { session_id, .. }) => format!("Session {session_id}").into(),
             Some(state::Tab::File { path, .. }) => path.display().to_string().into(),
-        }
+        };
+        v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .text_color(cx.theme().muted_foreground)
+            .child(text)
+            .into_any_element()
     }
 
     fn render_center(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -222,14 +299,7 @@ impl Workspace {
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_right(cx))),
                     )),
             )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(self.render_tab_content()),
-            )
+            .child(div().flex_1().min_h_0().child(self.render_tab_content(cx)))
     }
 
     fn render_right_panel(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -313,11 +383,12 @@ impl Render for Workspace {
 
 #[cfg(test)]
 mod tests {
+    use domain::chat::{ToolUpdate, TurnEnd, Update};
+    use futures::channel::mpsc::unbounded;
     use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, size};
 
-    use domain::state::Owner;
-
     use super::*;
+    use crate::adapters::acp::Event;
 
     const WIDTH: f32 = 1400.;
 
@@ -456,5 +527,42 @@ mod tests {
         cx.simulate_keystrokes(secondary!("w"));
         settle(cx);
         assert!(saved().tabs.is_empty());
+    }
+
+    #[gpui::test]
+    fn a_session_gets_a_tab_that_shows_when_it_works(cx: &mut TestAppContext) {
+        let (workspace, cx) = open(cx);
+        let (events, receiver) = unbounded();
+        let (commands, _) = unbounded();
+        let session = cx.new(|cx| Session::new("/work".into(), commands, receiver, cx));
+        let owner = Owner::Project("/work".into());
+        workspace.update(cx, |workspace, cx| workspace.add_session(owner.clone(), session, cx));
+        let send = |event, cx: &mut VisualTestContext| {
+            events.unbounded_send(event).unwrap();
+            settle(cx);
+        };
+
+        send(Event::Opened { session_id: "s1".into() }, cx);
+        assert!(cx.debug_bounds("tab-0").is_some());
+        assert!(cx.debug_bounds("working-0").is_none());
+
+        send(Event::Chat(Update::PromptSent("hi".into())), cx);
+        assert!(cx.debug_bounds("working-0").is_some());
+        assert!(cx.debug_bounds("entry-0").is_some());
+
+        let read = ToolUpdate {
+            id: "t".into(),
+            locations: Some(vec!["/work/a.rs".into()]),
+            ..Default::default()
+        };
+        send(Event::Chat(Update::Tool(read)), cx);
+        send(Event::Chat(Update::TurnEnded(TurnEnd::Done)), cx);
+        assert!(cx.debug_bounds("working-0").is_none());
+
+        click(cx, "file-1-0");
+        let layout = workspace.read_with(cx, |workspace, _| workspace.state.layout.clone());
+        let chat = state::Tab::Chat { owner, session_id: "s1".into() };
+        let file = state::Tab::File { project: "/work".into(), path: "/work/a.rs".into() };
+        assert_eq!((layout.tabs, layout.active_tab), (vec![chat, file], Some(1)));
     }
 }

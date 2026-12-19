@@ -51,7 +51,7 @@ Following gpui.rs: `gpui = "0.3"` and `gpui_platform = "0.3"` (with `font-kit,wa
 - *Alternative:* driving `claude` in a PTY as Krill does. Rejected because it cannot provide the structured chat, inline permission prompts or quota events the specs require.
 
 ### 4. Chat state as a reducer
-Each session is a GPUI `Entity<SessionModel>` that holds an ordered list of entries (user message, agent message, thought, tool call with nested subagent entries, plan, permission request) and a `SessionState`. Incoming ACP updates pass through one `apply(update)` function, which is pure and unit-tested with recorded update sequences. Views only render the model.
+Each session is a GPUI `Entity<Session>` that holds an ordered list of entries (user message, agent message, thought, tool call with nested subagent entries, plan, permission request) and a `SessionState`. Incoming ACP updates pass through one `apply(update)` function, which is pure and unit-tested with recorded update sequences. Views only render the model.
 
 ### 5. Persistence as one JSON state file
 `%APPDATA%/claude-ui/state.json` (via `dirs`) holds projects, bots, reminders, settings and layout. Each write goes to a temp file that is then renamed, so a crash never leaves it half-written. The file carries a `version` field, and loading an unknown future version refuses to overwrite it. Session history is not copied: it stays in Claude Code's own store and is read through `session/list` and `session/load`.
