@@ -72,6 +72,25 @@ pub fn countdown(until: DateTime<Utc>, now: DateTime<Utc>) -> String {
     }
 }
 
+/// How much of its context window a session uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContextUse {
+    pub used: u64,
+    pub size: u64,
+}
+
+impl ContextUse {
+    /// `None` when the size is unknown.
+    pub fn percent(self) -> Option<f64> {
+        (self.size > 0).then(|| self.used as f64 * 100.0 / self.size as f64)
+    }
+
+    pub fn is_nearly_full(self) -> bool {
+        self.percent()
+            .is_some_and(|percent| percent >= WARNING_PERCENT)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,5 +143,13 @@ mod tests {
             ..window
         };
         assert_eq!(rejected.at(now).level, UsageLevel::Exhausted);
+    }
+
+    #[test]
+    fn warns_when_the_context_is_nearly_full() {
+        let context = |used, size| ContextUse { used, size };
+        assert_eq!(context(50_000, 200_000).percent(), Some(25.0));
+        assert!(!context(79, 100).is_nearly_full() && context(80, 100).is_nearly_full());
+        assert_eq!(context(5, 0).percent(), None);
     }
 }

@@ -9,7 +9,7 @@ The app uses only part of what Claude Code offers over ACP, so some things need 
 - Slash commands: typing `/` at the start of a message lists the commands and skills that the session offers.
 - Attachments: images can be pasted, dropped or picked, and go with the message. Other dropped files are mentioned by path.
 - Questions: forms that Claude or an MCP server sends show in the chat, and the user can answer or skip them.
-- Command output: the output of a command shows as plain terminal text with its exit code.
+- Command output: the output of a command shows as plain terminal text while the command runs, and then its exit code.
 - Context use: the input bar shows how full the session's context window is.
 - Compaction and notices: the chat shows when Claude compacts the context, and messages about the session that are not part of the conversation.
 - Session management: rename, delete and fork a session from its menu.

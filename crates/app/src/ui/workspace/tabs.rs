@@ -81,6 +81,14 @@ impl Workspace {
         self.files.get(path).map(|file| file.view.clone())
     }
 
+    /// What a bot's sessions get in addition to Claude Code's own prompt.
+    pub(super) fn role(&self, owner: &Owner) -> Option<String> {
+        match owner {
+            Owner::Project(_) => None,
+            Owner::Bot(id) => self.state.bot(id).and_then(|bot| role(&bot.role_prompt)),
+        }
+    }
+
     /// Opens a new chat of a project or bot in a tab.
     pub fn new_chat(&mut self, owner: Owner, window: &mut Window, cx: &mut Context<Self>) {
         let Some(folder) = self.folder(&owner) else {
@@ -93,15 +101,14 @@ impl Workspace {
                 cx,
             );
         }
-        let (role, model) = match &owner {
-            Owner::Project(_) => (None, None),
-            Owner::Bot(id) => self
-                .state
-                .bot(id)
-                .map(|bot| (role(&bot.role_prompt), bot.model.clone()))
-                .unwrap_or_default(),
+        let model = match &owner {
+            Owner::Project(_) => None,
+            Owner::Bot(id) => self.state.bot(id).and_then(|bot| bot.model.clone()),
         };
-        let start = Start::New { role, model };
+        let start = Start::New {
+            role: self.role(&owner),
+            model,
+        };
         let session = self
             .services
             .claude
@@ -158,6 +165,7 @@ impl Workspace {
             session,
             view,
             unseen: Unseen::default(),
+            forked: false,
             _subscriptions: subscriptions,
         });
     }
@@ -181,7 +189,15 @@ impl Workspace {
             }
             SessionEvent::Usage(windows) => self.usage.clone_from(windows),
             SessionEvent::Notice(message) => self.notice = Some(message.clone().into()),
-            SessionEvent::Opened { .. } | SessionEvent::TitleChanged | SessionEvent::Broken => {}
+            SessionEvent::Opened { .. } => {
+                self.features = session.read(cx).features();
+                let mut chats = self.chats.iter();
+                if chats.any(|chat| chat.session == *session && chat.forked) {
+                    self.chat_started(session, cx);
+                }
+            }
+            SessionEvent::TitleChanged => self.remember(session, cx),
+            SessionEvent::Broken => {}
             SessionEvent::Changed(_) => return,
         }
         let models = session
@@ -222,6 +238,17 @@ impl Workspace {
         let Some(index) = self.chats.iter().position(|chat| chat.view == *view) else {
             return;
         };
+        let chat = &self.chats[index];
+        let session = chat.session.read(cx);
+        // The chat on screen only needs another connection.
+        if session.id().is_some() && session.features().resume && !Layout::is_unstarted(&chat.id) {
+            let start = Start::Reconnect {
+                session_id: chat.id.clone(),
+                role: self.role(&chat.owner),
+            };
+            let (claude, session) = (self.services.claude.clone(), chat.session.clone());
+            return claude.reconnect(self.adapter_path(), &session, start, cx);
+        }
         let chat = self.chats.remove(index);
         if Layout::is_unstarted(&chat.id) {
             let tab = state::Tab::Chat {
@@ -353,7 +380,16 @@ impl Workspace {
         cx.notify();
     }
 
-    fn drop_closed(&mut self, cx: &App) {
+    fn drop_closed(&mut self, cx: &Context<Self>) {
+        // A session that stops stays in the list.
+        for session in self
+            .chats
+            .iter()
+            .map(|chat| chat.session.clone())
+            .collect::<Vec<_>>()
+        {
+            self.remember(&session, cx);
+        }
         let tabs = &self.state.layout.tabs;
         self.files.retain(|path, _| {
             tabs.iter()
@@ -382,13 +418,9 @@ impl Workspace {
         let Some(folder) = self.folder(&owner) else {
             return;
         };
-        let role = match &owner {
-            Owner::Project(_) => None,
-            Owner::Bot(id) => self.state.bot(id).and_then(|bot| role(&bot.role_prompt)),
-        };
         let start = Start::Resume {
             session_id: id.clone(),
-            role,
+            role: self.role(&owner),
         };
         let session = self
             .services

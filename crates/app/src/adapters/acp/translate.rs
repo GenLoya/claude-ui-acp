@@ -1,31 +1,42 @@
 //! Translates the adapter's messages to domain types.
 //!
 //! All knowledge of Claude-specific extensions is here: `quota/*`, and the
-//! `_meta.claudeCode` fields that link subagents to their tool calls.
+//! `_meta.claudeCode` fields that link subagents to their tool calls, and the
+//! `_meta.terminal_*` fields with the output of commands.
+
+use std::collections::BTreeMap;
 
 use agent_client_protocol::{
     Error,
     v1::schema::{
-        ConfigOptionUpdate, ContentBlock, ContentChunk, Meta, PermissionOptionKind,
-        PlanEntryStatus, PromptResponse, RequestPermissionRequest, SessionConfigKind,
-        SessionConfigOption, SessionConfigOptionCategory, SessionConfigSelectOptions, SessionInfo,
-        SessionNotification, SessionUpdate, StopReason, ToolCallContent, ToolCallStatus,
-        ToolCallUpdate, ToolKind as AcpToolKind,
+        AvailableCommand, AvailableCommandInput, CompactionStatus as AcpCompactionStatus,
+        ConfigOptionUpdate, ContentBlock, ContentChunk, CreateElicitationRequest,
+        CreateElicitationResponse, ElicitationAcceptAction, ElicitationAction,
+        ElicitationContentValue, ElicitationMode, ElicitationPropertySchema, EnumOption,
+        ImageContent, InitializeResponse, Meta, MultiSelectItems, NoticeSeverity,
+        PermissionOptionKind, PlanEntryStatus, PromptResponse, RequestPermissionRequest,
+        SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
+        SessionConfigSelectOptions, SessionInfo, SessionNotification, SessionUpdate, StopReason,
+        StringFormat, ToolCallContent, ToolCallStatus, ToolCallUpdate, ToolKind as AcpToolKind,
     },
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
 use domain::{
     chat::{
-        Message, PermissionOption, PlanStatus, PlanStep, ToolContent, ToolKind, ToolStatus,
-        ToolUpdate, TurnEnd, Update,
+        CompactionStatus, Message, OutputUpdate, PermissionOption, PlanStatus, PlanStep,
+        ToolContent, ToolKind, ToolStatus, ToolUpdate, TurnEnd, Update,
     },
+    command::SlashCommand,
+    form::{Field, Form, FormAnswer, FormChoice, Format, Kind, Value as FormValue},
+    image::Image,
     options::{Choice, OptionKind, SessionOption},
-    usage::{UsageLevel, UsageWindow},
+    usage::{ContextUse, UsageLevel, UsageWindow},
 };
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{Event, PastSession};
+use super::{AgentNotice, Event, Features, PastSession, Severity};
 
 /// The agent type that Claude Code uses when a launch names none.
 const DEFAULT_SUBAGENT: &str = "general-purpose";
@@ -42,6 +53,26 @@ pub fn notification(method: &str, params: &Value) -> Option<Event> {
                     Some(Event::Mode(update.current_mode_id.to_string()))
                 }
                 SessionUpdate::SessionInfoUpdate(update) => update.title.take().map(Event::Title),
+                SessionUpdate::AvailableCommandsUpdate(update) => Some(Event::Commands(
+                    update
+                        .available_commands
+                        .into_iter()
+                        .map(slash_command)
+                        .collect(),
+                )),
+                SessionUpdate::UsageUpdate(usage) => Some(Event::Context(ContextUse {
+                    used: usage.used,
+                    size: usage.size,
+                })),
+                SessionUpdate::Notice(notice) => Some(Event::AgentNotice(AgentNotice {
+                    severity: match notice.severity {
+                        NoticeSeverity::Warning => Severity::Warning,
+                        NoticeSeverity::Error => Severity::Error,
+                        _ => Severity::Info,
+                    },
+                    title: notice.title,
+                    description: notice.description.filter(|text| !text.trim().is_empty()),
+                })),
                 update => session_update(update).map(Event::Chat),
             },
             Err(error) => {
@@ -82,8 +113,192 @@ fn session_update(update: SessionUpdate) -> Option<Update> {
                 })
                 .collect(),
         )),
+        SessionUpdate::CompactionUpdate(update) => Some(Update::Compaction {
+            id: update.compaction_id.0.to_string(),
+            status: match update.status {
+                AcpCompactionStatus::Completed => CompactionStatus::Done,
+                AcpCompactionStatus::Failed => CompactionStatus::Failed,
+                AcpCompactionStatus::Cancelled => CompactionStatus::Cancelled,
+                _ => CompactionStatus::Running,
+            },
+            summary: update
+                .summary
+                .take()
+                .map(|blocks| blocks.iter().map(text).collect()),
+            error: update.error.take(),
+        }),
+        SessionUpdate::CompactionSummaryChunk(chunk) => Some(Update::CompactionSummary {
+            id: chunk.compaction_id.0.to_string(),
+            text: text(&chunk.content),
+        }),
         _ => None,
     }
+}
+
+pub fn features(initialized: &InitializeResponse) -> Features {
+    let capabilities = &initialized.agent_capabilities;
+    let session = &capabilities.session_capabilities;
+    Features {
+        images: capabilities.prompt_capabilities.image,
+        rename: session.title.is_some(),
+        delete: session.delete.is_some(),
+        fork: session.fork.is_some() && capabilities.load_session,
+        resume: session.resume.is_some(),
+    }
+}
+
+fn slash_command(command: AvailableCommand) -> SlashCommand {
+    SlashCommand {
+        // Some agents send the slash, too.
+        name: command.name.trim_start_matches('/').to_owned(),
+        description: command.description,
+        hint: match command.input {
+            Some(AvailableCommandInput::Unstructured(input)) => Some(input.hint),
+            _ => None,
+        },
+    }
+}
+
+/// The content of a prompt.
+pub fn content(message: &Message) -> Vec<ContentBlock> {
+    let text = Some(&message.text)
+        .filter(|text| !text.is_empty())
+        .map(|text| ContentBlock::from(text.clone()));
+    let images = message.images.iter().map(|image| {
+        let data = STANDARD.encode(&image.data);
+        ContentBlock::Image(ImageContent::new(data, image.format.mime_type()))
+    });
+    text.into_iter().chain(images).collect()
+}
+
+/// `id` is what the app will answer the form with. `None` for a request that is no form.
+pub fn form(id: String, request: CreateElicitationRequest) -> Option<Form> {
+    let ElicitationMode::Form(form) = request.mode else {
+        return None;
+    };
+    let schema = form.requested_schema;
+    let required = schema.required.unwrap_or_default();
+    let fields = schema.properties.into_iter().map(|(key, property)| {
+        let required = required.contains(&key);
+        field(key, required, property)
+    });
+    Some(Form {
+        id,
+        message: request.message,
+        fields: fields.collect(),
+        answer: FormAnswer::Waiting,
+    })
+}
+
+fn field(key: String, required: bool, property: ElicitationPropertySchema) -> Field {
+    let choices = |options: Vec<EnumOption>| -> Vec<FormChoice> {
+        let choice = |option: EnumOption| FormChoice {
+            value: option.value,
+            title: option.title,
+            description: option.description,
+        };
+        options.into_iter().map(choice).collect()
+    };
+    let plain = |values: Vec<String>| -> Vec<FormChoice> {
+        let choice = |value: String| FormChoice {
+            title: value.clone(),
+            value,
+            description: None,
+        };
+        values.into_iter().map(choice).collect()
+    };
+    let size = |size: u64| usize::try_from(size).unwrap_or(usize::MAX);
+    let (title, description, kind) = match property {
+        ElicitationPropertySchema::String(text) => {
+            let options = text.one_of.map(choices).or(text.enum_values.map(plain));
+            let kind = match options {
+                Some(choices) => Kind::One {
+                    choices,
+                    default: text.default,
+                },
+                None => Kind::Text {
+                    default: text.default,
+                    min_length: text.min_length.map(|length| size(length.into())),
+                    max_length: text.max_length.map(|length| size(length.into())),
+                    pattern: text.pattern,
+                    format: text.format.and_then(|format| match format {
+                        StringFormat::Email => Some(Format::Email),
+                        StringFormat::Uri => Some(Format::Uri),
+                        StringFormat::Date => Some(Format::Date),
+                        StringFormat::DateTime => Some(Format::DateTime),
+                        _ => None,
+                    }),
+                },
+            };
+            (text.title, text.description, kind)
+        }
+        ElicitationPropertySchema::Number(number) => {
+            let kind = Kind::Number {
+                default: number.default,
+                min: number.minimum,
+                max: number.maximum,
+                whole: false,
+            };
+            (number.title, number.description, kind)
+        }
+        ElicitationPropertySchema::Integer(number) => {
+            let kind = Kind::Number {
+                default: number.default.map(|number| number as f64),
+                min: number.minimum.map(|number| number as f64),
+                max: number.maximum.map(|number| number as f64),
+                whole: true,
+            };
+            (number.title, number.description, kind)
+        }
+        ElicitationPropertySchema::Boolean(answer) => {
+            let kind = Kind::Bool {
+                default: answer.default,
+            };
+            (answer.title, answer.description, kind)
+        }
+        ElicitationPropertySchema::Array(array) => {
+            let options = match array.items {
+                MultiSelectItems::String(items) => Some(plain(items.values)),
+                MultiSelectItems::Titled(items) => Some(choices(items.options)),
+                _ => None,
+            };
+            let kind = options.map_or(Kind::Unsupported, |choices| Kind::Many {
+                choices,
+                default: array.default.unwrap_or_default(),
+                min: array.min_items.map(size),
+                max: array.max_items.map(size),
+            });
+            (array.title, array.description, kind)
+        }
+        _ => (None, None, Kind::Unsupported),
+    };
+    Field {
+        key,
+        title,
+        description,
+        required,
+        kind,
+    }
+}
+
+pub fn form_response(answer: &FormAnswer) -> CreateElicitationResponse {
+    CreateElicitationResponse::new(match answer {
+        FormAnswer::Sent(values) => {
+            let value = |value: &FormValue| match value.clone() {
+                FormValue::Text(text) => ElicitationContentValue::String(text),
+                FormValue::Number(number) => ElicitationContentValue::Number(number),
+                FormValue::Whole(number) => ElicitationContentValue::Integer(number),
+                FormValue::Bool(answer) => ElicitationContentValue::Boolean(answer),
+                FormValue::Many(picks) => ElicitationContentValue::StringArray(picks),
+            };
+            let content = values.iter().map(|(key, it)| (key.clone(), value(it)));
+            ElicitationAction::Accept(
+                ElicitationAcceptAction::new().content(content.collect::<BTreeMap<_, _>>()),
+            )
+        }
+        FormAnswer::Skipped => ElicitationAction::Decline,
+        FormAnswer::Waiting | FormAnswer::Cancelled => ElicitationAction::Cancel,
+    })
 }
 
 pub fn past_sessions(sessions: Vec<SessionInfo>) -> Vec<PastSession> {
@@ -136,14 +351,28 @@ fn message(chunk: ContentChunk) -> Option<Message> {
     if claude_code(&chunk.meta, "parentToolUseId").is_some() {
         return None;
     }
-    Some(Message {
-        id: chunk.message_id.map(|id| id.to_string()),
-        text: text(&chunk.content),
+    let id = chunk.message_id.map(|id| id.to_string());
+    let image = match &chunk.content {
+        ContentBlock::Image(image) => STANDARD.decode(&image.data).ok(),
+        _ => None,
+    };
+    Some(match image.and_then(|data| Image::new(data).ok()) {
+        Some(image) => Message {
+            id,
+            text: String::new(),
+            images: vec![image],
+        },
+        None => Message {
+            id,
+            text: text(&chunk.content),
+            images: Vec::new(),
+        },
     })
 }
 
 fn tool_update(update: ToolCallUpdate) -> ToolUpdate {
     let fields = update.fields;
+    let (output, exit_code) = command_output(update.meta.as_ref());
     let subagent = fields
         .raw_input
         .as_ref()
@@ -184,6 +413,8 @@ fn tool_update(update: ToolCallUpdate) -> ToolUpdate {
                 })
                 .collect()
         }),
+        output,
+        exit_code,
         locations: fields.locations.map(|locations| {
             locations
                 .into_iter()
@@ -193,6 +424,21 @@ fn tool_update(update: ToolCallUpdate) -> ToolUpdate {
         subagent: subagent.map(Into::into),
         parent: claude_code(&update.meta, "parentToolUseId").map(Into::into),
     }
+}
+
+/// The adapter's extension for what a command prints, which `initialize` asks for.
+fn command_output(meta: Option<&Meta>) -> (Option<OutputUpdate>, Option<i32>) {
+    let data = |field: &str| {
+        let data = meta?.get(field)?.get("data")?.as_str()?;
+        Some(data.to_owned())
+    };
+    let output = data("terminal_output_delta")
+        .map(OutputUpdate::Append)
+        .or_else(|| data("terminal_output").map(OutputUpdate::Replace));
+    let exit_code = meta
+        .and_then(|meta| meta.get("terminal_exit")?.get("exit_code")?.as_i64())
+        .and_then(|code| i32::try_from(code).ok());
+    (output, exit_code)
 }
 
 fn text(content: &ContentBlock) -> String {
@@ -329,7 +575,15 @@ mod tests {
                         chat.apply(update);
                     }
                     Some(Event::Usage(windows)) => usage.push(windows),
-                    Some(Event::Mode(_) | Event::Options(_) | Event::Title(_)) | None => {}
+                    Some(
+                        Event::Mode(_)
+                        | Event::Options(_)
+                        | Event::Title(_)
+                        | Event::Commands(_)
+                        | Event::Context(_)
+                        | Event::AgentNotice(_),
+                    )
+                    | None => {}
                     Some(event) => panic!("{event:?}"),
                 },
                 Some(_) => {}
@@ -502,5 +756,105 @@ mod tests {
             "_meta": { "claudeCode": { "parentToolUseId": "t" } },
         }});
         assert!(notification("session/update", &update).is_none());
+    }
+
+    fn update(update: Value) -> Option<Event> {
+        let params = json!({ "sessionId": "s", "update": update });
+        notification("session/update", &params)
+    }
+
+    #[test]
+    fn translates_what_surrounds_the_chat() {
+        let commands = update(json!({
+            "sessionUpdate": "available_commands_update",
+            "availableCommands": [
+                { "name": "compact", "description": "d", "input": { "hint": "how" } },
+                { "name": "/clear", "description": "" },
+            ],
+        }));
+        let Some(Event::Commands(commands)) = commands else {
+            panic!("{commands:?}")
+        };
+        assert_eq!(
+            (&*commands[0].name, commands[0].hint.as_deref()),
+            ("compact", Some("how"))
+        );
+        assert_eq!((&*commands[1].name, &commands[1].hint), ("clear", &None));
+
+        let usage = json!({ "sessionUpdate": "usage_update", "used": 5, "size": 10 });
+        let context = ContextUse { used: 5, size: 10 };
+        assert_eq!(update(usage), Some(Event::Context(context)));
+
+        let notice = update(json!({
+            "sessionUpdate": "notice", "severity": "warning", "title": "t", "description": " ",
+        }));
+        let expected = AgentNotice {
+            severity: Severity::Warning,
+            title: "t".into(),
+            description: None,
+        };
+        assert_eq!(notice, Some(Event::AgentNotice(expected)));
+    }
+
+    #[test]
+    fn translates_a_compaction() {
+        let failed = update(json!({
+            "sessionUpdate": "compaction_update", "compactionId": "c", "status": "failed",
+            "error": "no room", "summary": [{ "type": "text", "text": "kept" }],
+        }));
+        assert_eq!(
+            failed,
+            Some(Event::Chat(Update::Compaction {
+                id: "c".into(),
+                status: CompactionStatus::Failed,
+                summary: Some("kept".into()),
+                error: Some("no room".into()),
+            }))
+        );
+        let chunk = update(json!({
+            "sessionUpdate": "compaction_summary_chunk", "compactionId": "c",
+            "content": { "type": "text", "text": "more" },
+        }));
+        let more = Update::CompactionSummary {
+            id: "c".into(),
+            text: "more".into(),
+        };
+        assert_eq!(chunk, Some(Event::Chat(more)));
+    }
+
+    #[test]
+    fn translates_command_output_and_images() {
+        let tool = |meta: Value| {
+            let event = update(json!({
+                "sessionUpdate": "tool_call_update", "toolCallId": "t", "_meta": meta,
+            }));
+            match event {
+                Some(Event::Chat(Update::Tool(tool))) => (tool.output, tool.exit_code),
+                other => panic!("{other:?}"),
+            }
+        };
+        let data = json!({ "terminal_id": "t", "data": "x" });
+        assert_eq!(
+            tool(json!({ "terminal_output_delta": data })),
+            (Some(OutputUpdate::Append("x".into())), None)
+        );
+        assert_eq!(
+            tool(json!({ "terminal_output": data, "terminal_exit": { "exit_code": 2 } })),
+            (Some(OutputUpdate::Replace("x".into())), Some(2))
+        );
+        assert_eq!(
+            tool(json!({ "terminal_exit": { "exit_code": null } })),
+            (None, None)
+        );
+
+        let chunk = |data: &str| {
+            let content = json!({ "type": "image", "mimeType": "image/gif", "data": data });
+            match update(json!({ "sessionUpdate": "user_message_chunk", "content": content })) {
+                Some(Event::Chat(Update::UserChunk(message))) => message,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(chunk("R0lGODlh").images.len(), 1);
+        assert_eq!(chunk("not base64").text, "[image]");
     }
 }

@@ -45,7 +45,11 @@ The user SHALL be able to add images to a message by pasting, by dropping files 
 - **THEN** the chat shows those images in the messages they belong to
 
 ### Requirement: Command output
-The chat SHALL show the output of a command that the agent ran as plain monospaced text, without terminal control sequences, in a collapsible block that scrolls. It SHALL show the exit code when the agent reports one other than zero.
+The chat SHALL show the output of a command that the agent runs, as the agent sends it, as plain monospaced text, without terminal control sequences, in a collapsible block that scrolls. It SHALL show the exit code when the agent reports one other than zero.
+
+#### Scenario: Command runs
+- **WHEN** a command has printed some lines and still runs
+- **THEN** its block shows those lines, and adds the later ones as they arrive
 
 #### Scenario: Command fails
 - **WHEN** a command ends with exit code 2

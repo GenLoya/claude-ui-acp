@@ -61,6 +61,14 @@ impl Bot {
             self.older_sessions.insert(0, previous);
         }
     }
+
+    /// Removes a session that does not exist any more.
+    pub fn forget_session(&mut self, session: &str) {
+        self.older_sessions.retain(|older| older != session);
+        if self.primary_session.as_deref() == Some(session) {
+            self.primary_session = None;
+        }
+    }
 }
 
 impl AppState {
@@ -217,5 +225,11 @@ mod tests {
         }
         assert_eq!(bot.primary_session.as_deref(), Some("s1"));
         assert_eq!(bot.older_sessions, ["s3", "s2"]);
+        bot.forget_session("s3");
+        bot.forget_session("s1");
+        assert_eq!(
+            (&bot.primary_session, &bot.older_sessions[..]),
+            (&None, &["s2".into()][..])
+        );
     }
 }

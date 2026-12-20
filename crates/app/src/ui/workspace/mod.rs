@@ -4,6 +4,7 @@ mod attention;
 mod dialogs;
 mod panels;
 mod rails;
+mod sessions;
 mod sidebar;
 mod status_bar;
 mod tabs;
@@ -36,7 +37,10 @@ use super::{
     quick_open::QuickOpen,
 };
 use crate::{
-    adapters::{acp::PastSession, notifier::Notifier},
+    adapters::{
+        acp::{Features, PastSession},
+        notifier::Notifier,
+    },
     claude::Claude,
     session::Session,
 };
@@ -103,6 +107,8 @@ struct OpenChat {
     session: Entity<Session>,
     view: Entity<ChatView>,
     unseen: Unseen,
+    /// A copy of another session, which is stored from the start.
+    forked: bool,
     _subscriptions: [Subscription; 2],
 }
 
@@ -122,6 +128,10 @@ pub struct Workspace {
     diffs: HashMap<(PathBuf, PathBuf, bool), Entity<DiffTab>>,
     /// Claude Code's own history of each project and bot folder.
     past: HashMap<PathBuf, Vec<PastSession>>,
+    /// What the agent supports, as far as it has told.
+    features: Features,
+    /// The sessions that are being renamed or deleted.
+    busy: HashSet<String>,
     usage: Vec<UsageWindow>,
     /// The models that the last opened session offers.
     models: Option<SessionOption>,
@@ -174,6 +184,8 @@ impl Workspace {
             files: HashMap::new(),
             diffs: HashMap::new(),
             past: HashMap::new(),
+            features: Features::default(),
+            busy: HashSet::new(),
             usage: Vec::new(),
             models: None,
             selected: None,

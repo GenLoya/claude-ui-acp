@@ -8,17 +8,19 @@ use std::{
 use agent_client_protocol::AcpAgentConfig;
 use chrono::{DateTime, Utc};
 use domain::{
-    chat::{Chat, Entry, SessionState, TurnEnd, Update},
+    chat::{Chat, Entry, Message, SessionState, TurnEnd, Update},
+    command::SlashCommand,
+    form::FormAnswer,
     options::{OptionKind, SessionOption},
-    usage::UsageWindow,
+    usage::{ContextUse, UsageWindow},
 };
 use futures::{
     StreamExt as _,
-    channel::mpsc::{UnboundedReceiver, UnboundedSender},
+    channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded},
 };
 use gpui::{AppContext as _, Context, EventEmitter, Task};
 
-use crate::adapters::acp::{Command, Event, Failure, Start, open_session};
+use crate::adapters::acp::{AgentNotice, Command, Event, Failure, Features, Start, open_session};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SessionEvent {
@@ -57,9 +59,15 @@ pub struct Session {
     /// When the chat last changed in this run of the app.
     last_activity: Option<DateTime<Utc>>,
     options: Vec<SessionOption>,
+    features: Features,
+    slash_commands: Vec<SlashCommand>,
+    context: Option<ContextUse>,
+    /// What the agent told and the user has not dismissed.
+    notices: Vec<AgentNotice>,
     commands: UnboundedSender<Command>,
-    /// Dropping them stops the adapter.
-    _tasks: Vec<Task<()>>,
+    _receive: Task<()>,
+    /// The adapter, which ends when this is dropped. Tests have none.
+    process: Option<Task<()>>,
 }
 
 impl EventEmitter<SessionEvent> for Session {}
@@ -74,23 +82,16 @@ impl Session {
     ) -> Self {
         let (commands, events, process) = open_session(adapter, cwd.clone(), start);
         let mut session = Self::new(cwd, commands, events, cx);
-        session._tasks.push(cx.background_spawn(process));
+        session.process = Some(cx.background_spawn(process));
         session
     }
 
     pub(crate) fn new(
         cwd: PathBuf,
         commands: UnboundedSender<Command>,
-        mut events: UnboundedReceiver<Event>,
+        events: UnboundedReceiver<Event>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let receive = cx.spawn(async move |this, cx| {
-            while let Some(event) = events.next().await {
-                if this.update(cx, |this, cx| this.receive(event, cx)).is_err() {
-                    break;
-                }
-            }
-        });
         Self {
             id: None,
             cwd,
@@ -99,9 +100,52 @@ impl Session {
             title: None,
             last_activity: None,
             options: Vec::new(),
+            features: Features::default(),
+            slash_commands: Vec::new(),
+            context: None,
+            notices: Vec::new(),
             commands,
-            _tasks: vec![receive],
+            _receive: Self::follow(events, cx),
+            process: None,
         }
+    }
+
+    fn follow(mut events: UnboundedReceiver<Event>, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            while let Some(event) = events.next().await {
+                if this.update(cx, |this, cx| this.receive(event, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+    }
+
+    /// Starts another adapter process for this session, and keeps its chat.
+    pub fn reconnect(&mut self, adapter: AcpAgentConfig, start: Start, cx: &mut Context<Self>) {
+        let (commands, events, process) = open_session(adapter, self.cwd.clone(), start);
+        self.attach(commands, events, cx);
+        self.process = Some(cx.background_spawn(process));
+    }
+
+    /// Takes another connection in place of the broken one.
+    pub(crate) fn attach(
+        &mut self,
+        commands: UnboundedSender<Command>,
+        events: UnboundedReceiver<Event>,
+        cx: &mut Context<Self>,
+    ) {
+        self.commands = commands;
+        self._receive = Self::follow(events, cx);
+        self.process = None;
+        self.phase = Phase::Opening;
+        cx.notify();
+    }
+
+    /// Ends the adapter. The task is done once it has ended.
+    pub fn shut_down(&mut self) -> Task<()> {
+        // Without a sender, the adapter has no more work.
+        self.commands = unbounded().0;
+        self.process.take().unwrap_or_else(|| Task::ready(()))
     }
 
     pub fn id(&self) -> Option<&str> {
@@ -142,9 +186,43 @@ impl Session {
         &self.options
     }
 
+    /// None until the adapter has started.
+    pub fn features(&self) -> Features {
+        self.features
+    }
+
+    /// Empty until the adapter has sent them.
+    pub fn slash_commands(&self) -> &[SlashCommand] {
+        &self.slash_commands
+    }
+
+    /// `None` until the agent has told it.
+    pub fn context(&self) -> Option<ContextUse> {
+        self.context
+    }
+
+    pub fn notices(&self) -> &[AgentNotice] {
+        &self.notices
+    }
+
+    pub fn dismiss_notice(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.notices.len() {
+            self.notices.remove(index);
+            cx.notify();
+        }
+    }
+
     /// Sends a message, which joins the running turn if there is one.
-    pub fn prompt(&self, text: String) {
-        self.send(Command::Prompt(text));
+    pub fn prompt(&self, message: impl Into<Message>) {
+        self.send(Command::Prompt(message.into()));
+    }
+
+    pub fn answer_form(&self, id: String, answer: FormAnswer) {
+        self.send(Command::AnswerForm { id, answer });
+    }
+
+    pub fn rename(&self, title: String) {
+        self.send(Command::Rename(title));
     }
 
     /// Answers the permission request `id` with one of its options.
@@ -171,6 +249,22 @@ impl Session {
 
     fn receive(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
+            Event::Features(features) => {
+                self.features = features;
+                cx.notify();
+            }
+            Event::Commands(commands) => {
+                self.slash_commands = commands;
+                cx.notify();
+            }
+            Event::Context(context) => {
+                self.context = Some(context);
+                cx.notify();
+            }
+            Event::AgentNotice(notice) => {
+                self.notices.push(notice);
+                cx.notify();
+            }
             Event::Opened { session_id } => {
                 self.id = Some(session_id.clone());
                 self.phase = Phase::Open;
@@ -201,6 +295,11 @@ impl Session {
             Event::Notice(message) => cx.emit(SessionEvent::Notice(message)),
             Event::LoginRequired => self.break_off(Phase::LoginRequired, cx),
             Event::Failed(failure) => {
+                let queued: Vec<_> = self.chat.queued().iter().map(|it| it.id.clone()).collect();
+                for id in queued {
+                    let reason = failure.message.clone();
+                    self.apply(Update::QueuedRefused { id, reason }, cx);
+                }
                 if matches!(
                     self.chat.state(),
                     SessionState::Working | SessionState::NeedsYou

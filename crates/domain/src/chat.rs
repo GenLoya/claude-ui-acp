@@ -2,12 +2,18 @@
 
 use std::{ops::Range, path::PathBuf};
 
+use crate::{
+    form::{Form, FormAnswer},
+    image::Image,
+    terminal::Output,
+};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SessionState {
     #[default]
     Idle,
     Working,
-    /// A permission request waits for the user.
+    /// A permission request or a form waits for the user.
     NeedsYou,
     Done,
     Failed,
@@ -24,7 +30,7 @@ pub struct Chat {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Queued {
     pub id: String,
-    pub text: String,
+    pub message: Message,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,15 +41,51 @@ pub enum Entry {
     Tool(ToolCall),
     Plan(Vec<PlanStep>),
     Permission(Permission),
+    Form(Form),
+    Compaction(Compaction),
     /// The user stopped the turn.
     Cancelled,
     Error(String),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Message {
     pub id: Option<String>,
     pub text: String,
+    pub images: Vec<Image>,
+}
+
+impl From<String> for Message {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            ..Self::default()
+        }
+    }
+}
+
+impl From<&str> for Message {
+    fn from(text: &str) -> Self {
+        text.to_owned().into()
+    }
+}
+
+/// The agent makes room in its context.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Compaction {
+    pub id: String,
+    pub status: CompactionStatus,
+    /// What the agent keeps of the conversation.
+    pub summary: String,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompactionStatus {
+    Running,
+    Done,
+    Failed,
+    Cancelled,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -53,6 +95,8 @@ pub struct ToolCall {
     pub kind: ToolKind,
     pub status: ToolStatus,
     pub content: Vec<ToolContent>,
+    /// What the command of the call printed.
+    pub output: Option<Output>,
     /// The files the call works on.
     pub locations: Vec<PathBuf>,
     /// The agent type, when this call launches a subagent. The call's title is
@@ -103,6 +147,13 @@ pub enum ToolContent {
     },
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum OutputUpdate {
+    Append(String),
+    /// The whole output until now.
+    Replace(String),
+}
+
 /// New values for a tool call. `None` keeps the current value.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ToolUpdate {
@@ -111,6 +162,8 @@ pub struct ToolUpdate {
     pub kind: Option<ToolKind>,
     pub status: Option<ToolStatus>,
     pub content: Option<Vec<ToolContent>>,
+    pub output: Option<OutputUpdate>,
+    pub exit_code: Option<i32>,
     pub locations: Option<Vec<PathBuf>>,
     pub subagent: Option<String>,
     pub parent: Option<String>,
@@ -156,11 +209,11 @@ pub enum Answer {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Update {
     /// The app sent a prompt, which starts a turn.
-    PromptSent(String),
+    PromptSent(Message),
     /// The user sent a message during a turn.
     Queued {
         id: String,
-        text: String,
+        message: Message,
     },
     /// The agent took the queued message, in this turn or in a new one.
     QueuedAccepted {
@@ -186,6 +239,23 @@ pub enum Update {
     PermissionAnswered {
         id: String,
         option: String,
+    },
+    FormRequested(Form),
+    FormAnswered {
+        id: String,
+        answer: FormAnswer,
+    },
+    /// Creates the compaction or changes the one with the same id.
+    Compaction {
+        id: String,
+        status: CompactionStatus,
+        summary: Option<String>,
+        error: Option<String>,
+    },
+    /// The next piece of a compaction's summary.
+    CompactionSummary {
+        id: String,
+        text: String,
     },
     TurnEnded(TurnEnd),
 }
@@ -261,22 +331,31 @@ impl Chat {
             Update::PermissionAnswered { id, .. } => self.entries.iter().position(
                 |entry| matches!(entry, Entry::Permission(permission) if permission.id == *id),
             ),
+            Update::FormAnswered { id, .. } => self
+                .entries
+                .iter()
+                .position(|entry| matches!(entry, Entry::Form(form) if form.id == *id)),
+            Update::Compaction { id, .. } | Update::CompactionSummary { id, .. } => self
+                .entries
+                .iter()
+                .position(|entry| matches!(entry, Entry::Compaction(known) if known.id == *id)),
             Update::TurnEnded(_) => Some(0),
             Update::UserChunk(_) | Update::AgentChunk(_) | Update::ThoughtChunk(_) => {
                 self.entries.len().checked_sub(1)
             }
             Update::PromptSent(_)
+            | Update::FormRequested(_)
             | Update::Queued { .. }
             | Update::QueuedAccepted { .. }
             | Update::QueuedRefused { .. } => None,
         };
         let first = first.unwrap_or(self.entries.len());
         match update {
-            Update::PromptSent(text) => {
-                self.entries.push(Entry::User(Message { id: None, text }));
+            Update::PromptSent(message) => {
+                self.entries.push(Entry::User(message));
                 self.state = SessionState::Working;
             }
-            Update::Queued { id, text } => self.queued.push(Queued { id, text }),
+            Update::Queued { id, message } => self.queued.push(Queued { id, message }),
             Update::QueuedAccepted { id } => {
                 self.unqueue(&id);
                 if self.state != SessionState::NeedsYou {
@@ -292,6 +371,7 @@ impl Chat {
             Update::UserChunk(chunk) => match self.entries.last_mut() {
                 Some(Entry::User(message)) if message.continues_with(&chunk) => {
                     message.text += &chunk.text;
+                    message.images.extend(chunk.images);
                 }
                 _ => self.entries.push(Entry::User(chunk)),
             },
@@ -322,6 +402,25 @@ impl Chat {
                 self.state = SessionState::NeedsYou;
             }
             Update::PermissionAnswered { id, option } => self.answer(&id, option),
+            Update::FormRequested(form) => {
+                self.entries.push(Entry::Form(form));
+                self.state = SessionState::NeedsYou;
+            }
+            Update::FormAnswered { id, answer } => self.answer_form(&id, answer),
+            Update::Compaction {
+                id,
+                status,
+                summary,
+                error,
+            } => {
+                let known = self.compaction(id);
+                known.status = status;
+                known.error = error.or(known.error.take());
+                if let Some(summary) = summary {
+                    known.summary = summary;
+                }
+            }
+            Update::CompactionSummary { id, text } => self.compaction(id).summary += &text,
             Update::TurnEnded(end) => self.end_turn(end),
         }
         first..self.entries.len()
@@ -330,8 +429,8 @@ impl Chat {
     /// Moves a queued message to the entries.
     fn unqueue(&mut self, id: &str) {
         if let Some(index) = self.queued.iter().position(|queued| queued.id == id) {
-            let text = self.queued.remove(index).text;
-            self.entries.push(Entry::User(Message { id: None, text }));
+            let message = self.queued.remove(index).message;
+            self.entries.push(Entry::User(message));
         }
     }
 
@@ -350,6 +449,7 @@ impl Chat {
             kind: ToolKind::default(),
             status: ToolStatus::default(),
             content: Vec::new(),
+            output: None,
             locations: Vec::new(),
             subagent: None,
             parent: None,
@@ -379,16 +479,49 @@ impl Chat {
     }
 
     fn answer(&mut self, id: &str, option: String) {
-        let mut still_waiting = false;
         for permission in self.waiting_permissions() {
             if permission.id == id {
                 permission.answer = Answer::Chosen(option.clone());
-            } else {
-                still_waiting = true;
             }
         }
-        if self.state == SessionState::NeedsYou && !still_waiting {
+        self.resume_if_answered();
+    }
+
+    fn answer_form(&mut self, id: &str, answer: FormAnswer) {
+        for form in self.waiting_forms() {
+            if form.id == id {
+                form.answer = answer.clone();
+            }
+        }
+        self.resume_if_answered();
+    }
+
+    fn resume_if_answered(&mut self) {
+        let waits =
+            self.waiting_permissions().next().is_some() || self.waiting_forms().next().is_some();
+        if self.state == SessionState::NeedsYou && !waits {
             self.state = SessionState::Working;
+        }
+    }
+
+    /// The compaction `id`, which is added if it is new.
+    fn compaction(&mut self, id: String) -> &mut Compaction {
+        let known = self
+            .entries
+            .iter()
+            .position(|entry| matches!(entry, Entry::Compaction(known) if known.id == id));
+        let index = known.unwrap_or_else(|| {
+            self.entries.push(Entry::Compaction(Compaction {
+                id,
+                status: CompactionStatus::Running,
+                summary: String::new(),
+                error: None,
+            }));
+            self.entries.len() - 1
+        });
+        match &mut self.entries[index] {
+            Entry::Compaction(compaction) => compaction,
+            _ => unreachable!("the index is that of a compaction"),
         }
     }
 
@@ -397,12 +530,21 @@ impl Chat {
         for permission in self.waiting_permissions() {
             permission.answer = Answer::Cancelled;
         }
+        for form in self.waiting_forms() {
+            form.answer = FormAnswer::Cancelled;
+        }
         if end != TurnEnd::Done {
             for entry in &mut self.entries {
-                if let Entry::Tool(tool) = entry
-                    && !tool.status.is_finished()
-                {
-                    tool.status = ToolStatus::Cancelled;
+                match entry {
+                    Entry::Tool(tool) if !tool.status.is_finished() => {
+                        tool.status = ToolStatus::Cancelled;
+                    }
+                    Entry::Compaction(compaction)
+                        if compaction.status == CompactionStatus::Running =>
+                    {
+                        compaction.status = CompactionStatus::Cancelled;
+                    }
+                    _ => {}
                 }
             }
         }
@@ -427,6 +569,13 @@ impl Chat {
             _ => None,
         })
     }
+
+    fn waiting_forms(&mut self) -> impl Iterator<Item = &mut Form> {
+        self.entries.iter_mut().filter_map(|entry| match entry {
+            Entry::Form(form) if form.answer == FormAnswer::Waiting => Some(form),
+            _ => None,
+        })
+    }
 }
 
 impl Message {
@@ -444,10 +593,24 @@ impl ToolCall {
             kind,
             status,
             content,
+            output,
+            exit_code,
             locations,
             subagent,
             parent,
         } = update;
+        if output.is_some() || exit_code.is_some() {
+            let known = self.output.get_or_insert_default();
+            match output {
+                Some(OutputUpdate::Append(text)) => known.push(&text),
+                Some(OutputUpdate::Replace(text)) => {
+                    *known = Output::default();
+                    known.push(&text);
+                }
+                None => {}
+            }
+            known.exit_code = exit_code.or(known.exit_code);
+        }
         if let Some(title) = title {
             self.title = title;
         }
@@ -482,6 +645,7 @@ mod tests {
         Message {
             id: Some(id.into()),
             text: text.into(),
+            ..Message::default()
         }
     }
 
@@ -540,6 +704,7 @@ mod tests {
             let chunk = || Message {
                 id: update["messageId"].as_str().map(Into::into),
                 text: update["content"]["text"].as_str().unwrap().into(),
+                ..Message::default()
             };
             match update["sessionUpdate"].as_str()? {
                 "agent_message_chunk" => Some(Update::AgentChunk(chunk())),
@@ -564,7 +729,8 @@ mod tests {
             [
                 Entry::User(Message {
                     id: None,
-                    text: "say hi".into()
+                    text: "say hi".into(),
+                    ..Message::default()
                 }),
                 Entry::Agent(message("message-1", "Hi! What can I help you with today?")),
             ]
@@ -580,6 +746,7 @@ mod tests {
             Update::ThoughtChunk(Message {
                 id: None,
                 text: "m".into(),
+                ..Message::default()
             }),
             Update::AgentChunk(message("a", "one")),
             Update::AgentChunk(message("b", "two")),
@@ -629,6 +796,7 @@ mod tests {
                 kind: ToolKind::Edit,
                 status: ToolStatus::Done,
                 content: vec![diff],
+                output: None,
                 locations: vec!["/work/a.rs".into()],
                 subagent: None,
                 parent: None,
@@ -736,13 +904,14 @@ mod tests {
             Entry::User(Message {
                 id: None,
                 text: text.into(),
+                ..Message::default()
             })
         };
         chat.apply(Update::PromptSent("one".into()));
         for id in ["a", "b"] {
             chat.apply(Update::Queued {
                 id: id.into(),
-                text: id.into(),
+                message: id.into(),
             });
         }
         assert_eq!((chat.entries().len(), chat.queued().len()), (1, 2));
@@ -757,7 +926,7 @@ mod tests {
 
         chat.apply(Update::Queued {
             id: "c".into(),
-            text: "c".into(),
+            message: "c".into(),
         });
         chat.apply(Update::QueuedRefused {
             id: "c".into(),
@@ -767,5 +936,117 @@ mod tests {
         assert_eq!(chat.entries()[3], user("c"));
         assert!(matches!(&chat.entries()[4], Entry::Error(reason) if reason.ends_with("no")));
         assert!(chat.queued().is_empty());
+    }
+
+    #[test]
+    fn a_form_waits_until_it_is_answered() {
+        let form = |id: &str| {
+            Update::FormRequested(Form {
+                id: id.into(),
+                message: "Which?".into(),
+                fields: Vec::new(),
+                answer: FormAnswer::Waiting,
+            })
+        };
+        let answered = |id: &str, answer| Update::FormAnswered {
+            id: id.into(),
+            answer,
+        };
+        let mut chat = chat([Update::PromptSent("go".into()), form("1"), form("2")]);
+        chat.apply(request("p", "t"));
+        assert_eq!(chat.apply(answered("1", FormAnswer::Skipped)), 1..5);
+        assert_eq!(chat.state(), SessionState::NeedsYou);
+        chat.apply(Update::PermissionAnswered {
+            id: "p".into(),
+            option: "allow".into(),
+        });
+        assert_eq!(chat.state(), SessionState::NeedsYou);
+        chat.apply(answered("2", FormAnswer::Sent(Default::default())));
+        assert_eq!(chat.state(), SessionState::Working);
+
+        chat.apply(form("3"));
+        chat.apply(Update::TurnEnded(TurnEnd::Cancelled));
+        let Entry::Form(last) = &chat.entries()[5] else {
+            panic!("{chat:?}")
+        };
+        assert_eq!(last.answer, FormAnswer::Cancelled);
+        assert_eq!(chat.state(), SessionState::Idle);
+    }
+
+    #[test]
+    fn a_compaction_changes_in_place() {
+        let compaction = |id: &str, status, error: Option<&str>| Update::Compaction {
+            id: id.into(),
+            status,
+            summary: None,
+            error: error.map(Into::into),
+        };
+        let shown = |chat: &Chat, index: usize| match &chat.entries()[index] {
+            Entry::Compaction(it) => (it.status, it.summary.clone(), it.error.clone()),
+            other => panic!("{other:?}"),
+        };
+        let mut chat = chat([
+            Update::PromptSent("go".into()),
+            compaction("a", CompactionStatus::Running, None),
+            Update::AgentChunk("hi".into()),
+            compaction("a", CompactionStatus::Done, None),
+        ]);
+        for text in ["kept ", "this"] {
+            chat.apply(Update::CompactionSummary {
+                id: "a".into(),
+                text: text.into(),
+            });
+        }
+        assert_eq!(
+            shown(&chat, 1),
+            (CompactionStatus::Done, "kept this".into(), None)
+        );
+        chat.apply(compaction("b", CompactionStatus::Failed, Some("no room")));
+        assert_eq!(shown(&chat, 3).2.as_deref(), Some("no room"));
+        chat.apply(compaction("c", CompactionStatus::Running, None));
+        chat.apply(Update::TurnEnded(TurnEnd::Cancelled));
+        assert_eq!(shown(&chat, 4).0, CompactionStatus::Cancelled);
+    }
+
+    #[test]
+    fn a_command_collects_its_output_and_a_message_its_images() {
+        let output = |text: &str, exit_code| {
+            Update::Tool(ToolUpdate {
+                output: Some(OutputUpdate::Append(text.into())),
+                exit_code,
+                ..tool("t", ToolStatus::Running)
+            })
+        };
+        let image = Image::new(b"GIF89a".to_vec()).unwrap();
+        let picture = Message {
+            images: vec![image.clone()],
+            ..Message::default()
+        };
+        let chat = chat([
+            Update::UserChunk("look".into()),
+            Update::UserChunk(picture),
+            output("one\n", None),
+            output("two", Some(2)),
+            Update::Tool(tool("t", ToolStatus::Failed)),
+        ]);
+        let [Entry::User(message), Entry::Tool(call)] = chat.entries() else {
+            panic!("{chat:?}")
+        };
+        assert_eq!(
+            (&*message.text, &message.images[..]),
+            ("look", &[image][..])
+        );
+        let output = call.output.as_ref().unwrap();
+        assert_eq!((output.text(), output.exit_code), ("one\ntwo", Some(2)));
+
+        let mut chat = chat;
+        chat.apply(Update::Tool(ToolUpdate {
+            output: Some(OutputUpdate::Replace("all".into())),
+            ..tool("t", ToolStatus::Done)
+        }));
+        assert_eq!(
+            chat.tool("t").unwrap().output.as_ref().unwrap().text(),
+            "all"
+        );
     }
 }

@@ -21,10 +21,10 @@ use gpui_component::Root;
 use super::*;
 use crate::{
     adapters::{
-        acp::{Command, Event, Failure, Start},
+        acp::{Command, Event, Failure, History, Start},
         notifier::{Target, Toast},
     },
-    claude::{AcpClaude, PastSessions},
+    claude::AcpClaude,
 };
 
 const WIDTH: f32 = 1400.;
@@ -44,6 +44,10 @@ struct Opened {
 struct FakeClaude {
     opened: RefCell<Vec<Opened>>,
     past: Vec<PastSession>,
+    /// The sessions that were renamed or deleted, with the new title.
+    managed: RefCell<Vec<(String, Option<String>)>>,
+    /// Why the next rename or deletion fails.
+    refusal: RefCell<Option<Failure>>,
     /// Runs Claude Code instead.
     real: bool,
 }
@@ -61,6 +65,7 @@ impl Claude for FakeClaude {
         }
         let (events, receiver) = unbounded();
         let (sender, commands) = unbounded();
+        events.unbounded_send(Event::Features(FEATURES)).unwrap();
         let session = cx.new(|cx| Session::new(cwd.clone(), sender, receiver, cx));
         self.opened.borrow_mut().push(Opened {
             cwd,
@@ -75,18 +80,81 @@ impl Claude for FakeClaude {
         &self,
         adapter: Option<&Path>,
         folders: Vec<PathBuf>,
-    ) -> BoxFuture<'static, Result<PastSessions, Failure>> {
+    ) -> BoxFuture<'static, Result<History, Failure>> {
         if self.real {
             return AcpClaude.past_sessions(adapter, folders);
         }
         let past = self.past.clone();
-        async move {
-            Ok(folders
-                .into_iter()
-                .map(|folder| (folder, past.clone()))
-                .collect())
+        let sessions = folders.into_iter().map(|folder| (folder, past.clone()));
+        let history = History {
+            features: FEATURES,
+            sessions: sessions.collect(),
+        };
+        async move { Ok(history) }.boxed()
+    }
+
+    fn reconnect(
+        &self,
+        adapter: Option<&Path>,
+        session: &Entity<Session>,
+        start: Start,
+        cx: &mut App,
+    ) {
+        if self.real {
+            return AcpClaude.reconnect(adapter, session, start, cx);
         }
-        .boxed()
+        let (events, receiver) = unbounded();
+        let (sender, commands) = unbounded();
+        events.unbounded_send(Event::Features(FEATURES)).unwrap();
+        let cwd = session.read(cx).cwd().to_owned();
+        session.update(cx, |session, cx| session.attach(sender, receiver, cx));
+        self.opened.borrow_mut().push(Opened {
+            cwd,
+            start,
+            events,
+            commands,
+        });
+    }
+
+    fn rename(
+        &self,
+        adapter: Option<&Path>,
+        session_id: String,
+        title: String,
+    ) -> BoxFuture<'static, Result<(), Failure>> {
+        if self.real {
+            return AcpClaude.rename(adapter, session_id, title);
+        }
+        self.manage(session_id, Some(title))
+    }
+
+    fn delete(
+        &self,
+        adapter: Option<&Path>,
+        session_id: String,
+    ) -> BoxFuture<'static, Result<(), Failure>> {
+        if self.real {
+            return AcpClaude.delete(adapter, session_id);
+        }
+        self.manage(session_id, None)
+    }
+}
+
+const FEATURES: Features = Features {
+    images: true,
+    rename: true,
+    delete: true,
+    fork: true,
+    resume: true,
+};
+
+impl FakeClaude {
+    fn manage(&self, id: String, title: Option<String>) -> BoxFuture<'static, Result<(), Failure>> {
+        let refusal = self.refusal.take();
+        if refusal.is_none() {
+            self.managed.borrow_mut().push((id, title));
+        }
+        async move { refusal.map_or(Ok(()), Err) }.boxed()
     }
 }
 
@@ -594,13 +662,7 @@ fn lists_sessions_and_reopens_past_ones(cx: &mut TestAppContext) {
         }
     );
     // Its history arrives before it is open, and is nothing new.
-    app.chat(
-        0,
-        Update::UserChunk(domain::chat::Message {
-            id: None,
-            text: "before".into(),
-        }),
-    );
+    app.chat(0, Update::UserChunk("before".into()));
     app.send(
         0,
         Event::Opened {
@@ -1419,4 +1481,248 @@ fn deletes_a_subagent_and_an_untracked_file(cx: &mut TestAppContext) {
     app.keys("enter");
     app.wait_for("the deletion", |app| !app.shows("agent-Project-mine"));
     assert!(!agent.exists());
+}
+
+fn past(id: &str, title: &str) -> PastSession {
+    PastSession {
+        id: id.into(),
+        title: Some(title.into()),
+        updated_at: Some("2026-12-01T10:00:00Z".parse().unwrap()),
+    }
+}
+
+impl Fixture<'_> {
+    /// Opens the menu of a session and picks the item at `position`.
+    fn session_menu(&mut self, id: &str, position: usize) {
+        self.click(&format!("session-menu-{id}"));
+        self.pick_item(position);
+    }
+
+    /// Picks an item of the open menu.
+    fn pick_item(&mut self, position: usize) {
+        // The item below the pointer would be selected.
+        let away = point(px(WIDTH / 2.), px(700.));
+        self.cx
+            .simulate_mouse_move(away, None, Modifiers::default());
+        self.settle();
+        for _ in 0..=position {
+            self.keys("down");
+        }
+        self.keys("enter");
+    }
+
+    fn title(&mut self, owner: &Owner, id: &str) -> String {
+        self.update(|this, _, cx| this.session_title(owner, id, cx))
+    }
+
+    fn refuse(&self) {
+        *self.claude.refusal.borrow_mut() = Some(Failure {
+            command: "adapter".into(),
+            message: "disk full".into(),
+            stderr: String::new(),
+        });
+    }
+}
+
+const RENAME: usize = 0;
+const FORK: usize = 1;
+const DELETE: usize = 2;
+
+#[gpui::test]
+fn renames_past_and_open_sessions(cx: &mut TestAppContext) {
+    let claude = FakeClaude {
+        past: vec![past("p1", "Old")],
+        ..Default::default()
+    };
+    let mut app = Fixture::with(folder(), claude, |_, _| {}, cx);
+    let owner = Owner::Project(app.add_project("app"));
+
+    app.session_menu("p1", RENAME);
+    app.fill("Title", " ");
+    app.keys("enter");
+    assert!(app.shows("rename-form"), "a title is needed");
+    app.fill("Title", "Newer");
+    app.keys("enter");
+    assert!(!app.shows("rename-form"));
+    assert_eq!(app.title(&owner, "p1"), "Newer");
+    let managed = app.claude.managed.take();
+    assert_eq!(managed, [("p1".into(), Some("Newer".into()))]);
+
+    app.refuse();
+    app.session_menu("p1", RENAME);
+    app.fill("Title", "Never");
+    app.keys("enter");
+    assert_eq!(app.title(&owner, "p1"), "Newer");
+    assert!(app.shows("notice"));
+
+    // An open session renames itself, and keeps its title once closed.
+    app.click("session-p1");
+    app.send(
+        0,
+        Event::Opened {
+            session_id: "p1".into(),
+        },
+    );
+    app.session_menu("p1", RENAME);
+    app.fill("Title", "Open");
+    app.keys("enter");
+    assert_eq!(app.command(0), Some(Command::Rename("Open".into())));
+    app.send(0, Event::Title("Open".into()));
+    assert_eq!(app.title(&owner, "p1"), "Open");
+    app.click("close-tab-0");
+    assert_eq!(app.title(&owner, "p1"), "Open");
+    assert!(app.claude.managed.borrow().is_empty());
+}
+
+#[gpui::test]
+fn a_new_session_stays_listed_after_its_tab_closes(cx: &mut TestAppContext) {
+    let mut app = Fixture::new(cx);
+    app.add_project("app");
+    app.click("new-session-app");
+    app.start(0, "s1", "hi");
+    app.chat(0, Update::TurnEnded(TurnEnd::Done));
+    app.click("close-tab-0");
+    assert!(app.shows("session-s1"));
+}
+
+#[gpui::test]
+fn deletes_sessions_after_asking(cx: &mut TestAppContext) {
+    let claude = FakeClaude {
+        past: vec![past("p1", "One")],
+        ..Default::default()
+    };
+    let mut app = Fixture::with(folder(), claude, |_, _| {}, cx);
+    app.add_project("app");
+    app.session_menu("p1", DELETE);
+    assert!(app.claude.managed.borrow().is_empty(), "it asks first");
+    app.refuse();
+    app.keys("enter");
+    assert!(app.shows("session-p1") && app.shows("notice"));
+
+    // A running session stops, and its tab closes.
+    app.click("new-session-app");
+    app.start(0, "s1", "hi");
+    // The keys skip the fork, which is disabled.
+    app.session_menu("s1", DELETE - 1);
+    app.keys("enter");
+    assert_eq!(app.claude.managed.take(), [("s1".into(), None)]);
+    assert!(!app.shows("session-s1") && app.state().layout.tabs.is_empty());
+    assert!(app.claude.opened.borrow()[0].events.is_closed());
+
+    app.session_menu("p1", DELETE);
+    app.keys("enter");
+    assert!(!app.shows("session-p1"));
+}
+
+#[gpui::test]
+fn forks_a_session_into_a_tab_of_its_own(cx: &mut TestAppContext) {
+    let mut app = Fixture::new(cx);
+    app.add_project("app");
+    app.click("new-session-app");
+    app.start(0, "s1", "hi");
+    app.session_menu("s1", FORK);
+    assert_eq!(app.opened(), 1, "a working session cannot be forked");
+    app.keys("escape");
+    app.chat(0, Update::TurnEnded(TurnEnd::Done));
+
+    app.session_menu("s1", FORK);
+    let start = app.claude.opened.borrow()[1].start.clone();
+    let (session_id, role) = ("s1".into(), None);
+    assert_eq!(start, Start::Fork { session_id, role });
+    // Its chat arrives, and it is stored without another message.
+    app.chat(1, Update::UserChunk("hi".into()));
+    app.send(
+        1,
+        Event::Opened {
+            session_id: "f1".into(),
+        },
+    );
+    assert!(app.shows("session-f1") && app.shows("session-s1") && app.shows("entry-0"));
+    let tabs = app.saved().layout.tabs;
+    assert!(matches!(&tabs[1], Tab::Chat { session_id, .. } if session_id == "f1"));
+    assert!(app.toasts().is_empty());
+}
+
+#[gpui::test]
+fn manages_the_current_chat_of_a_bot(cx: &mut TestAppContext) {
+    let with_bot = |state: &mut AppState, folder: &Path| {
+        let draft = domain::bot::BotDraft {
+            name: "Notes".into(),
+            folder: folder.into(),
+            role_prompt: "Role".into(),
+            ..Default::default()
+        };
+        let id = state.save_bot(None, draft).unwrap();
+        state.bot_mut(&id).unwrap().set_primary_session("b1".into());
+    };
+    let claude = FakeClaude {
+        past: vec![past("b1", "Chat")],
+        ..Default::default()
+    };
+    let mut app = Fixture::with(folder(), claude, with_bot, cx);
+    app.click("left-Bots");
+    let pick = |app: &mut Fixture, position: usize| {
+        app.click("bot-menu-Notes");
+        // After "New chat" and "Edit bot…".
+        app.pick_item(position + 2);
+    };
+    pick(&mut app, FORK);
+    let start = app.claude.opened.borrow()[0].start.clone();
+    let (session_id, role) = ("b1".into(), Some("Role".into()));
+    assert_eq!(start, Start::Fork { session_id, role });
+    app.send(
+        0,
+        Event::Opened {
+            session_id: "b2".into(),
+        },
+    );
+    let bot = app.saved().bots[0].clone();
+    assert_eq!(bot.primary_session.as_deref(), Some("b2"));
+    assert_eq!(bot.older_sessions, ["b1"]);
+
+    pick(&mut app, DELETE);
+    app.keys("enter");
+    assert_eq!(app.saved().bots[0].primary_session, None);
+    app.click("bot-Notes");
+    let start = app.claude.opened.borrow()[1].start.clone();
+    assert!(matches!(start, Start::New { .. }), "{start:?}");
+}
+
+#[gpui::test]
+fn reconnects_with_the_chat_in_place(cx: &mut TestAppContext) {
+    let mut app = Fixture::new(cx);
+    app.add_project("app");
+    app.click("new-session-app");
+    app.start(0, "s1", "hi");
+    app.chat(0, Update::AgentChunk("hello".into()));
+    let failure = Failure {
+        command: "adapter".into(),
+        message: "died".into(),
+        stderr: String::new(),
+    };
+    app.send(0, Event::Failed(failure.clone()));
+    let entries = |app: &mut Fixture| {
+        app.update(|this, _, cx| this.chats[0].session.read(cx).chat().entries().len())
+    };
+    let before = entries(&mut app);
+
+    app.click("retry");
+    let start = app.claude.opened.borrow()[1].start.clone();
+    let (session_id, role) = ("s1".into(), None);
+    assert_eq!(start, Start::Reconnect { session_id, role });
+    app.send(
+        1,
+        Event::Opened {
+            session_id: "s1".into(),
+        },
+    );
+    assert!(!app.shows("problem"));
+    assert_eq!(entries(&mut app), before);
+    app.cx.simulate_input("again");
+    app.keys("enter");
+    assert_eq!(app.command(1), Some(Command::Prompt("again".into())));
+
+    // If the session is gone, the chat stays with the reason.
+    app.send(1, Event::Failed(failure));
+    assert!(app.shows("problem") && app.shows("entry-0"));
 }

@@ -115,8 +115,9 @@ impl Workspace {
             let sessions = sessions.await;
             // The window is closing if this fails.
             let _ = this.update(cx, |this, cx| match sessions {
-                Ok(sessions) => {
-                    this.past.extend(sessions);
+                Ok(history) => {
+                    this.features = history.features;
+                    this.past.extend(history.sessions);
                     cx.notify();
                 }
                 Err(failure) => {
@@ -254,7 +255,15 @@ impl Workspace {
             .children(rows.into_iter().take(shown).map(|row| {
                 let (owner, id) = (owner.clone(), row.id.clone());
                 let selector = format!("session-{}", row.id);
-                let (name, icon) = state_icon(row.state, row.unseen, cx);
+                let (name, icon) = if self.busy.contains(&row.id) {
+                    ("busy", Spinner::new().xsmall().into_any_element())
+                } else {
+                    state_icon(row.state, row.unseen, cx)
+                };
+                let menu = self.session_items(&owner, &row.id, cx);
+                let dropdown = menu.clone();
+                let menu_id = SharedString::from(format!("session-menu-{}", row.id));
+                let menu_selector = menu_id.to_string();
                 let sign_selector = format!("{name}-{}", row.id);
                 let sign = div()
                     .flex_none()
@@ -278,9 +287,27 @@ impl Workspace {
                         row.last_activity
                             .map(|time| self.render_time(time, now, cx)),
                     )
+                    .when(!Layout::is_unstarted(&row.id), |item| {
+                        item.child(
+                            div()
+                                .debug_selector(move || menu_selector)
+                                // Otherwise the click also opens the session.
+                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation()
+                                })
+                                .child(
+                                    Button::new(menu_id)
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::Ellipsis)
+                                        .dropdown_menu(move |it, _, _| dropdown(it)),
+                                ),
+                        )
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_chat(owner.clone(), id.clone(), window, cx);
                     }))
+                    .context_menu(move |it, _, _| menu(it))
             }))
             .when(hidden > 0, |list| {
                 list.child(
@@ -507,6 +534,8 @@ impl Workspace {
         let unfolded = self.unfolded.contains(&owner);
         let (older_count, older_owner) = (older.len(), owner.clone());
         let mute = self.mute_item(owner.clone(), bot.muted, cx);
+        let current = bot.primary_session.as_ref();
+        let current = current.map(|id| self.session_items(&owner, id, cx));
         let this = cx.weak_entity();
         let menu_id = bot.id.clone();
         let menu = move |menu: PopupMenu| {
@@ -522,10 +551,14 @@ impl Workspace {
                 .item(item("New chat", |this, id, window, cx| {
                     this.new_chat(Owner::Bot(id.to_owned()), window, cx);
                 }))
-                .item(item("Edit…", |this, id, window, cx| {
+                .item(item("Edit bot…", |this, id, window, cx| {
                     this.edit_bot(Some(id.to_owned()), window, cx);
                 }));
-            mute(menu).item(item("Delete…", |this, id, window, cx| {
+            let menu = match &current {
+                Some(current) => current(menu.separator()).separator(),
+                None => menu,
+            };
+            mute(menu).item(item("Delete bot…", |this, id, window, cx| {
                 this.ask_remove_bot(id, window, cx)
             }))
         };

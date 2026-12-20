@@ -3,10 +3,12 @@
 use std::{
     cmp::Reverse,
     collections::HashSet,
-    fs, io,
+    fs::{self, File},
+    io::{self, Read as _},
     path::{Path, PathBuf},
 };
 
+use domain::image::{Image, ImageError, ImageFormat, MAX_IMAGE_BYTES};
 use ignore::WalkBuilder;
 
 /// Larger folders, such as a home folder, are listed in part.
@@ -32,6 +34,42 @@ pub fn project_files(folder: &Path) -> Vec<String> {
         })
         .take(MAX_FILES)
         .collect()
+}
+
+/// What a file can be in a message.
+#[derive(Debug, PartialEq)]
+pub enum Attachment {
+    Image(Image),
+    /// Not an image, so only its path goes in the message.
+    Mention(PathBuf),
+    /// An image that cannot be sent, and why.
+    Refused(String),
+}
+
+/// Image formats that Claude does not read. Their files are no use as text.
+const OTHER_IMAGES: [&str; 8] = ["avif", "bmp", "heic", "heif", "ico", "jxl", "tif", "tiff"];
+
+pub fn attachment(path: &Path) -> Attachment {
+    let name = path.file_name().unwrap_or_default().display();
+    let extension = path.extension().unwrap_or_default().to_string_lossy();
+    if OTHER_IMAGES.contains(&&*extension.to_lowercase()) {
+        return Attachment::Refused(format!("{name}: {}", ImageError::Format));
+    }
+    // Only an image is read whole.
+    let mut head = Vec::new();
+    let read = File::open(path).and_then(|file| file.take(16).read_to_end(&mut head));
+    if read.is_err() || ImageFormat::detect(&head).is_none() {
+        return Attachment::Mention(path.to_owned());
+    }
+    let size = fs::metadata(path).map_or(0, |metadata| metadata.len());
+    if size > MAX_IMAGE_BYTES as u64 {
+        return Attachment::Refused(format!("{name}: {}", ImageError::TooLarge));
+    }
+    match fs::read(path).map(Image::new) {
+        Ok(Ok(image)) => Attachment::Image(image),
+        Ok(Err(error)) => Attachment::Refused(format!("{name}: {error}")),
+        Err(error) => Attachment::Refused(format!("{name}: {error}")),
+    }
 }
 
 /// An entry of a folder.
@@ -206,5 +244,39 @@ mod tests {
         assert!(matches!(read(&vec![b'a'; limit]), Content::Text(_)));
         assert_eq!(read(&vec![b'a'; limit + 1]), Content::TooLarge);
         assert!(read_file(&folder.path().join("gone")).is_err());
+    }
+
+    #[test]
+    fn attaches_images_and_mentions_other_files() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let path = folder.path().join(name);
+            fs::write(&path, bytes).unwrap();
+            path
+        };
+        // The bytes count, not the name.
+        let Attachment::Image(image) = attachment(&file("photo.txt", b"GIF89a...")) else {
+            panic!("no image")
+        };
+        assert_eq!(image.format, ImageFormat::Gif);
+        let text = file("fake.png", b"hello");
+        assert_eq!(attachment(&text), Attachment::Mention(text.clone()));
+        let folder_path = folder.path().to_owned();
+        assert_eq!(
+            attachment(&folder_path),
+            Attachment::Mention(folder_path.clone())
+        );
+
+        let mut large = b"GIF89a".to_vec();
+        large.resize(MAX_IMAGE_BYTES + 1, 0);
+        for (path, reason) in [
+            (file("large.gif", &large), "5 MB"),
+            (file("scan.TIFF", b"II*"), "PNG"),
+        ] {
+            let Attachment::Refused(message) = attachment(&path) else {
+                panic!("{path:?}")
+            };
+            assert!(message.contains(reason), "{message}");
+        }
     }
 }

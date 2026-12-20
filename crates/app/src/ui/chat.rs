@@ -1,20 +1,27 @@
 //! The chat of one session.
 
+mod parts;
+
 use std::{
     ops::Range,
     path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
     time::Duration,
 };
 
-use domain::chat::{
-    Answer, Chat, Entry, Permission, PlanStatus, PlanStep, SessionState, ToolCall, ToolContent,
-    ToolStatus,
+use domain::{
+    chat::{
+        Answer, Chat, Entry, Permission, PlanStatus, PlanStep, SessionState, ToolCall, ToolContent,
+        ToolStatus,
+    },
+    form::FormAnswer,
 };
 use gpui::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, ExternalPaths,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription,
+    UniformListScrollHandle, Window, div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, Icon, IconName, Sizable as _,
@@ -28,7 +35,10 @@ use gpui_component::{
 };
 use similar::TextDiff;
 
-use super::input_bar::InputBar;
+use super::{
+    input_bar::{InputBar, picture},
+    question::Question,
+};
 use crate::{
     adapters::acp::Failure,
     session::{Phase, Session, SessionEvent},
@@ -51,8 +61,15 @@ pub enum ChatEvent {
 struct Row {
     /// Whether the user opened or closed it. `None` is the default for its entry.
     open: Option<bool>,
-    /// The Markdown of a message or thought.
+    /// The Markdown of a message, a thought or a summary.
     text: Option<Entity<TextViewState>>,
+    /// The pictures of a user message.
+    images: Vec<Arc<gpui::Image>>,
+    /// The inputs of a form that waits.
+    question: Option<Entity<Question>>,
+    /// What a command printed, by line, while it is shown open.
+    output: Rc<Vec<SharedString>>,
+    output_scroll: UniformListScrollHandle,
     /// The tool content that `bodies` was made from.
     content: Vec<ToolContent>,
     /// Made when the tool call is first shown open.
@@ -158,14 +175,26 @@ impl ChatView {
                 Some(text) => text.update(cx, |text, cx| text.set_text(&message.text, cx)),
                 None => row.text = Some(markdown(&message.text, cx)),
             },
-            Entry::Tool(tool) if row.is_open(&tool) && row.content != tool.content => {
-                row.bodies = tool
-                    .content
-                    .iter()
-                    .map(|content| body(content, cx))
-                    .collect();
-                row.content = tool.content;
+            Entry::Tool(tool) if row.is_open(&tool) => {
+                if row.content != tool.content {
+                    row.bodies = tool.content.iter().map(|it| body(it, cx)).collect();
+                    row.content = tool.content;
+                }
+                let output = tool.output.as_ref().map_or("", |output| output.text());
+                let lines: Vec<_> = output.lines().map(|line| line.to_owned().into()).collect();
+                if lines.len() > row.output.len() {
+                    row.output_scroll.scroll_to_bottom();
+                }
+                row.output = Rc::new(lines);
             }
+            Entry::User(message) if row.images.len() != message.images.len() => {
+                row.images = message.images.iter().map(picture).collect();
+            }
+            Entry::Compaction(compaction) if !compaction.summary.is_empty() => match &row.text {
+                Some(text) => text.update(cx, |text, cx| text.set_text(&compaction.summary, cx)),
+                None => row.text = Some(markdown(&compaction.summary, cx)),
+            },
+            Entry::Form(form) if form.answer != FormAnswer::Waiting => row.question = None,
             _ => {}
         }
     }
@@ -242,6 +271,21 @@ impl ChatView {
             })
     }
 
+    /// Makes the inputs of a form the first time it shows.
+    fn prepare_row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.session.clone();
+        let Some(Entry::Form(form)) = session.read(cx).chat().entries().get(index) else {
+            return;
+        };
+        let form = form.clone();
+        if let Some(row) = self.rows.get_mut(index)
+            && form.answer == FormAnswer::Waiting
+            && row.question.is_none()
+        {
+            row.question = Some(cx.new(|cx| Question::new(session, form, window, cx)));
+        }
+    }
+
     fn render_row(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let (Some(entry), Some(row)) = (
             self.session.read(cx).chat().entries().get(index),
@@ -262,6 +306,20 @@ impl ChatView {
                 .rounded(cx.theme().radius)
                 .bg(cx.theme().secondary)
                 .child(message.text.clone())
+                .when(!row.images.is_empty(), |card| {
+                    let images = row.images.len();
+                    card.child(
+                        h_flex()
+                            .debug_selector(move || format!("images-{index}-{images}"))
+                            .flex_wrap()
+                            .gap_2()
+                            .children(
+                                row.images
+                                    .iter()
+                                    .map(|image| img(image.clone()).max_h(px(240.)).max_w_full()),
+                            ),
+                    )
+                })
                 .into_any_element(),
             Entry::Agent(_) => div()
                 .children(row.text.as_ref().map(|text| self.render_text(text, cx)))
@@ -297,6 +355,13 @@ impl ChatView {
                     .render_permission(index, permission, cx)
                     .into_any_element(),
             },
+            Entry::Form(form) => match &row.question {
+                Some(question) => question.clone().into_any_element(),
+                None => parts::render_answers(index, form, cx).into_any_element(),
+            },
+            Entry::Compaction(compaction) => self
+                .render_compaction(index, compaction, row, cx)
+                .into_any_element(),
             Entry::Cancelled => div()
                 .text_sm()
                 .text_color(muted)
@@ -326,6 +391,9 @@ impl ChatView {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let open = row.is_open(tool);
+        let exit_code = tool.output.as_ref().and_then(|output| output.exit_code);
+        let exit_code = exit_code.filter(|code| *code != 0);
+        let has_output = tool.output.as_ref().is_some_and(|it| !it.text().is_empty());
         let title = h_flex()
             .gap_2()
             .min_w_0()
@@ -341,7 +409,15 @@ impl ChatView {
                     .min_w_0()
                     .when(!open, |title| title.truncate())
                     .child(tool.title.clone()),
-            );
+            )
+            .children(exit_code.map(|code| {
+                div()
+                    .debug_selector(move || format!("exit-code-{index}-{code}"))
+                    .flex_none()
+                    .text_xs()
+                    .text_color(cx.theme().danger)
+                    .child(format!("exit code {code}"))
+            }));
         let chat = self.session.read(cx).chat();
         let has_children = chat.children(&tool.id).next().is_some();
         // An open diff names its own file.
@@ -359,7 +435,7 @@ impl ChatView {
             .rounded(cx.theme().radius)
             .child(self.render_header(
                 index,
-                (!tool.content.is_empty() || has_children).then_some(open),
+                (!tool.content.is_empty() || has_children || has_output).then_some(open),
                 title,
                 cx,
             ))
@@ -377,6 +453,9 @@ impl ChatView {
                         .debug_selector(move || format!("activity-{index}"))
                         .child(render_children(chat, &tool.id, cx)),
                 )
+            })
+            .when(open && has_output, |card| {
+                card.child(self.render_output(index, tool, row, cx))
             })
             .when(open && !row.bodies.is_empty(), |card| {
                 card.child(
@@ -599,9 +678,18 @@ impl ChatView {
 
 impl Render for ChatView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let render_row = cx.processor(|this, index, _, cx| this.render_row(index, cx));
+        let render_row = cx.processor(|this, index, window, cx| {
+            this.prepare_row(index, window, cx);
+            this.render_row(index, cx)
+        });
         v_flex()
             .size_full()
+            .drag_over::<ExternalPaths>(|style, _, _, cx| style.bg(cx.theme().drop_target))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                let paths = paths.paths().to_vec();
+                this.input
+                    .update(cx, |input, cx| input.add_files(paths, window, cx));
+            }))
             .child(
                 div().flex_1().min_h_0().child(
                     // A hidden row must not leave a gap.
@@ -611,6 +699,7 @@ impl Render for ChatView {
             )
             .children(self.render_activity(cx))
             .children(self.render_problem(cx))
+            .children(self.render_notices(cx))
             .child(self.input.clone())
     }
 }
@@ -623,9 +712,10 @@ impl Row {
                 // Its activity shows while it works, and then only its state.
                 return !tool.status.is_finished();
             }
-            tool.content
-                .iter()
-                .any(|content| matches!(content, ToolContent::Diff { .. }))
+            // What a command prints shows while it runs.
+            let runs = tool.output.is_some() && !tool.status.is_finished();
+            let is_diff = |content: &ToolContent| matches!(content, ToolContent::Diff { .. });
+            runs || tool.content.iter().any(is_diff)
         })
     }
 }
@@ -788,11 +878,15 @@ fn link_target(url: &str, cwd: &Path) -> LinkTarget {
 #[cfg(test)]
 mod tests {
     use domain::chat::{Message, PermissionOption, ToolUpdate, TurnEnd, Update};
+    use domain::{
+        chat::{CompactionStatus, OutputUpdate},
+        form::{Field, Form, FormChoice, Kind, Value},
+    };
     use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
     use gpui::{ListOffset, Modifiers, TestAppContext, VisualTestContext, size};
 
     use super::*;
-    use crate::adapters::acp::{Command, Event};
+    use crate::adapters::acp::{AgentNotice, Command, Event, Severity};
 
     #[test]
     fn links_lead_to_the_web_or_to_a_file() {
@@ -874,6 +968,7 @@ mod tests {
         Message {
             id: Some("m".into()),
             text: text.into(),
+            images: Vec::new(),
         }
     }
 
@@ -1090,5 +1185,212 @@ mod tests {
         // Nothing can be answered after the turn ends.
         send(Update::TurnEnded(TurnEnd::Cancelled), cx);
         assert!(cx.debug_bounds("permission-2").is_none());
+    }
+
+    #[gpui::test]
+    fn shows_what_a_command_prints_while_it_runs(cx: &mut TestAppContext) {
+        let (events, view, _, cx) = open(cx);
+        let tool = |output: &str, exit_code, status, cx: &mut VisualTestContext| {
+            let update = ToolUpdate {
+                id: "t".into(),
+                title: Some("make".into()),
+                status: Some(status),
+                output: Some(OutputUpdate::Append(output.into())),
+                exit_code,
+                ..Default::default()
+            };
+            events
+                .unbounded_send(Event::Chat(Update::Tool(update)))
+                .unwrap();
+            settle(cx);
+        };
+        tool("# one\n", None, ToolStatus::Running, cx);
+        assert!(cx.debug_bounds("output-0-1").is_some());
+        tool("\x1b[31m*two*\x1b[0m\n", None, ToolStatus::Running, cx);
+        assert!(cx.debug_bounds("output-0-2").is_some());
+        // What looks like Markdown stays as it was printed.
+        let lines = view.read_with(cx, |view, _| view.rows[0].output.clone());
+        assert_eq!(&lines[..], ["# one", "*two*"]);
+
+        tool("", Some(2), ToolStatus::Failed, cx);
+        assert!(cx.debug_bounds("exit-code-0-2").is_some());
+        assert!(
+            cx.debug_bounds("output-0-2").is_none(),
+            "it closes when it ends"
+        );
+        click(cx, "header-0");
+        assert!(cx.debug_bounds("output-0-2").is_some());
+
+        // A long output has a fixed height, and draws only a part.
+        tool(&"line\n".repeat(50_000), None, ToolStatus::Failed, cx);
+        let height = cx.debug_bounds("output-0-50002").unwrap().size.height;
+        assert!(height < px(MAX_BODY_HEIGHT + 20.));
+    }
+
+    #[gpui::test]
+    fn shows_compactions_notices_and_images(cx: &mut TestAppContext) {
+        let (events, view, _, cx) = open(cx);
+        let send = |event, cx: &mut VisualTestContext| {
+            events.unbounded_send(event).unwrap();
+            settle(cx);
+        };
+        let compaction = |status, error: Option<&str>| {
+            Event::Chat(Update::Compaction {
+                id: "c".into(),
+                status,
+                summary: None,
+                error: error.map(Into::into),
+            })
+        };
+        send(compaction(CompactionStatus::Running, None), cx);
+        assert!(cx.debug_bounds("compaction-Running-0").is_some());
+        let summary = Update::CompactionSummary {
+            id: "c".into(),
+            text: "kept".into(),
+        };
+        send(Event::Chat(summary), cx);
+        send(compaction(CompactionStatus::Done, None), cx);
+        assert!(cx.debug_bounds("compaction-Done-0").is_some());
+        assert!(cx.debug_bounds("body-0").is_none());
+        click(cx, "header-0");
+        assert!(cx.debug_bounds("body-0").is_some());
+        send(compaction(CompactionStatus::Failed, Some("no room")), cx);
+        assert!(cx.debug_bounds("compaction-error-0").is_some());
+
+        let notice = |severity| {
+            Event::AgentNotice(AgentNotice {
+                severity,
+                title: "MCP server unavailable".into(),
+                description: Some("It did not start".into()),
+            })
+        };
+        send(notice(Severity::Warning), cx);
+        send(notice(Severity::Error), cx);
+        assert!(cx.debug_bounds("notice-warning-0").is_some());
+        assert!(cx.debug_bounds("notice-error-1").is_some());
+        click(cx, "dismiss-0");
+        assert!(cx.debug_bounds("notice-error-0").is_some());
+        assert!(cx.debug_bounds("notice-error-1").is_none());
+        assert_eq!(view.read_with(cx, |view, _| view.rows.len()), 1);
+
+        let image = domain::image::Image::new(b"GIF89a".to_vec()).unwrap();
+        let message = Message {
+            images: vec![image.clone(), image],
+            ..Message::default()
+        };
+        send(Event::Chat(Update::PromptSent(message)), cx);
+        assert!(cx.debug_bounds("images-1-2").is_some());
+    }
+
+    #[gpui::test]
+    fn answers_a_form_with_choices_and_text(cx: &mut TestAppContext) {
+        let (events, _, opened, cx) = open(cx);
+        let send = |update, cx: &mut VisualTestContext| {
+            events.unbounded_send(Event::Chat(update)).unwrap();
+            settle(cx);
+        };
+        let sent = |cx: &mut VisualTestContext| {
+            opened.update(cx, |opened, _| opened.commands.try_recv().ok())
+        };
+        let choices = || {
+            ["a", "b"]
+                .map(|value| FormChoice {
+                    value: value.into(),
+                    title: value.to_uppercase(),
+                    description: Some("why".into()),
+                })
+                .to_vec()
+        };
+        let field = |key: &str, required, kind| Field {
+            key: key.into(),
+            title: None,
+            description: None,
+            required,
+            kind,
+        };
+        let form = |id: &str| {
+            let (default, min, max) = (Vec::new(), None, None);
+            Update::FormRequested(Form {
+                id: id.into(),
+                message: "Which?".into(),
+                fields: vec![
+                    field(
+                        "one",
+                        true,
+                        Kind::One {
+                            choices: choices(),
+                            default: None,
+                        },
+                    ),
+                    field(
+                        "many",
+                        false,
+                        Kind::Many {
+                            choices: choices(),
+                            default,
+                            min,
+                            max,
+                        },
+                    ),
+                    field("sure", false, Kind::Bool { default: None }),
+                    field(
+                        "note",
+                        false,
+                        Kind::Text {
+                            default: None,
+                            min_length: None,
+                            max_length: None,
+                            pattern: None,
+                            format: None,
+                        },
+                    ),
+                ],
+                answer: FormAnswer::Waiting,
+            })
+        };
+        send(Update::PromptSent("hi".into()), cx);
+        send(form("1"), cx);
+        click(cx, "send-form-1");
+        assert!(cx.debug_bounds("error-one").is_some());
+        assert_eq!(sent(cx), None, "a required field is empty");
+
+        // One choice replaces the other, and several add up.
+        click(cx, "pick-one-a");
+        click(cx, "pick-one-b");
+        click(cx, "pick-many-a");
+        click(cx, "pick-many-b");
+        click(cx, "pick-sure-No");
+        click(cx, "field-note");
+        let bounds = cx.debug_bounds("field-note").unwrap();
+        let input = gpui::point(bounds.left() + px(40.), bounds.bottom() - px(14.));
+        cx.simulate_click(input, Modifiers::default());
+        settle(cx);
+        cx.simulate_input("other");
+        settle(cx);
+        click(cx, "send-form-1");
+        let values = [
+            ("one", Value::Text("b".into())),
+            ("many", Value::Many(vec!["a".into(), "b".into()])),
+            ("sure", Value::Bool(false)),
+            ("note", Value::Text("other".into())),
+        ];
+        let values = values.map(|(key, value)| (key.to_owned(), value));
+        let answer = FormAnswer::Sent(values.into_iter().collect());
+        let id = "1".to_owned();
+        let expected = Command::AnswerForm {
+            id: id.clone(),
+            answer: answer.clone(),
+        };
+        assert_eq!(sent(cx), Some(expected));
+        send(Update::FormAnswered { id, answer }, cx);
+        assert!(cx.debug_bounds("answers-sent-1").is_some());
+        assert!(cx.debug_bounds("form-1").is_none());
+
+        send(form("2"), cx);
+        click(cx, "skip-2");
+        let (id, answer) = ("2".to_owned(), FormAnswer::Skipped);
+        assert_eq!(sent(cx), Some(Command::AnswerForm { id, answer }));
+        send(Update::TurnEnded(TurnEnd::Cancelled), cx);
+        assert!(cx.debug_bounds("answers-cancelled-2").is_some());
     }
 }

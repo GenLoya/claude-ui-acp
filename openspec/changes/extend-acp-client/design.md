@@ -6,11 +6,11 @@ See proposal.md for the motivation and the license rule. The ACP client (`crates
 
 Zed was read at commit `ea378e1a` (crates `agent_servers` and `acp_thread`) and the Claude adapter at 0.118.1. What they show:
 
-- Zed uses the same SDK (5.9.0). Its client capabilities are the checklist for this change: forms, compaction, notices, and the `_meta.terminal_output` extension.
+- Zed uses the same SDK (5.9.0). Its client capabilities are the checklist for this change: forms, compaction, notices, and the terminal output extension.
 - The adapter sends question forms, compactions, notices and raw command output only to clients that advertise them. It turns `AskUserQuestion` off when forms are not supported.
 - The adapter advertises `resume`, `fork`, `delete`, `title` and image prompts, all in v1.
 - The adapter never asks the client to run a terminal (`terminal/*`).
-- The output of a foreground command arrives in one piece with its result, not line by line. Only a background command sends more later.
+- The adapter sends the output of a command while it runs, about every 0.5 s, but only to a client that advertises `_meta.terminal_output_delta`. Zed advertises `_meta.terminal_output`, and gets the output in one piece with the result.
 
 ## Goals / Non-Goals
 
@@ -31,7 +31,7 @@ The behavior comes from the specs here, the ACP schema and the adapter's source 
 - *Alternative:* depend on Zed's crates. Rejected for the license, and because they need its `project`, `terminal` and `editor` crates.
 
 ### 2. Capabilities in both directions
-`initialize` advertises `elicitation.form`, `session.compaction`, `session.notices` and `_meta.terminal_output`. It does not advertise `terminal`, `elicitation.url`, `subagents` or `plan`. The response is kept as `Features { images, fork, delete, rename, resume }`, and the UI hides what is missing.
+`initialize` advertises `elicitation.form`, `session.compaction`, `session.notices` and `_meta.terminal_output_delta`. It does not advertise `terminal`, `elicitation.url`, `subagents` or `plan`. The response is kept as `Features { images, fork, delete, rename, resume }`, and the UI hides what is missing.
 - *Alternative:* advertise all that Zed does. Rejected: an agent may then send what the app cannot show.
 
 ### 3. Messages carry attachments
@@ -46,9 +46,9 @@ The behavior comes from the specs here, the ACP schema and the adapter's source 
 - The inputs live in a view entity, so a redraw of the chat does not lose what was typed. A field of unknown type is kept as `Unsupported`.
 
 ### 6. Command output
-With `_meta.terminal_output` advertised, the translator turns `terminal_output` and `terminal_exit` into `ToolContent::Output { text, exit_code }`, one per terminal id. A new piece is added at the end. Control sequences are removed by a small function in the domain. Only the last 1 MB is kept.
+The translator reads three fields of a tool call's `_meta`. `terminal_output_delta` is added to the end, `terminal_output` replaces what was shown, and `terminal_exit` brings the exit code, which can be unknown. They go in `ToolCall::output` and not in its content, because later updates replace the content. Control sequences are removed by a small function in the domain. Only the last 1 MB is kept.
 - *Alternative:* a terminal emulator, as in Zed. Rejected: Claude Code runs commands without a terminal, so there is little to emulate.
-- The exact behavior of repeated `terminal_output` for background commands is checked against the real adapter in task 3.1, and its transcript becomes a fixture.
+- Task 3.1 records how the real adapter sends a command that fails and one that goes to the background, and the transcripts become fixtures.
 
 ### 7. Context, compaction and notices
 `usage_update` sets `Session::context { used, size }`. `Entry::Compaction` is keyed by the compaction id, and later updates change the same entry. Notices are kept in the session and not in the chat, because they are not history. They go away when dismissed or when the session closes.

@@ -30,7 +30,14 @@ impl Watched {
             }
             Event::Options(options) => self.options = options.clone(),
             Event::LoginRequired | Event::Notice(_) | Event::Failed(_) => panic!("{event:?}"),
-            Event::Opened { .. } | Event::Title(_) | Event::Usage(_) | Event::Mode(_) => {}
+            Event::Features(_)
+            | Event::Opened { .. }
+            | Event::Title(_)
+            | Event::Usage(_)
+            | Event::Mode(_)
+            | Event::Commands(_)
+            | Event::Context(_)
+            | Event::AgentNotice(_) => {}
         }
         event
     }

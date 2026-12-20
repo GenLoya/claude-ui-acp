@@ -7,11 +7,9 @@ use futures::{FutureExt as _, future::BoxFuture};
 use gpui::{App, AppContext as _, Entity};
 
 use crate::{
-    adapters::acp::{self, Failure, PastSession, Start, adapter_command},
+    adapters::acp::{self, Failure, History, Start, adapter_command},
     session::Session,
 };
-
-pub type PastSessions = Vec<(PathBuf, Vec<PastSession>)>;
 
 /// `adapter` is the path in the settings, if any.
 pub trait Claude {
@@ -27,7 +25,31 @@ pub trait Claude {
         &self,
         adapter: Option<&Path>,
         folders: Vec<PathBuf>,
-    ) -> BoxFuture<'static, Result<PastSessions, Failure>>;
+    ) -> BoxFuture<'static, Result<History, Failure>>;
+
+    /// Goes on with a session whose connection broke.
+    fn reconnect(
+        &self,
+        adapter: Option<&Path>,
+        session: &Entity<Session>,
+        start: Start,
+        cx: &mut App,
+    );
+
+    /// Renames a session that does not run here.
+    fn rename(
+        &self,
+        adapter: Option<&Path>,
+        session_id: String,
+        title: String,
+    ) -> BoxFuture<'static, Result<(), Failure>>;
+
+    /// Deletes the history of a session that does not run any more.
+    fn delete(
+        &self,
+        adapter: Option<&Path>,
+        session_id: String,
+    ) -> BoxFuture<'static, Result<(), Failure>>;
 
     /// What to run in a terminal to log in.
     fn login_command(&self, adapter: Option<&Path>) -> String {
@@ -61,7 +83,35 @@ impl Claude for AcpClaude {
         &self,
         adapter: Option<&Path>,
         folders: Vec<PathBuf>,
-    ) -> BoxFuture<'static, Result<PastSessions, Failure>> {
+    ) -> BoxFuture<'static, Result<History, Failure>> {
         acp::list_sessions(adapter_config(adapter), folders).boxed()
+    }
+
+    fn reconnect(
+        &self,
+        adapter: Option<&Path>,
+        session: &Entity<Session>,
+        start: Start,
+        cx: &mut App,
+    ) {
+        let adapter = adapter_config(adapter);
+        session.update(cx, |session, cx| session.reconnect(adapter, start, cx));
+    }
+
+    fn rename(
+        &self,
+        adapter: Option<&Path>,
+        session_id: String,
+        title: String,
+    ) -> BoxFuture<'static, Result<(), Failure>> {
+        acp::rename_session(adapter_config(adapter), session_id, title).boxed()
+    }
+
+    fn delete(
+        &self,
+        adapter: Option<&Path>,
+        session_id: String,
+    ) -> BoxFuture<'static, Result<(), Failure>> {
+        acp::delete_session(adapter_config(adapter), session_id).boxed()
     }
 }
