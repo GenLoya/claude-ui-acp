@@ -199,10 +199,12 @@ impl Workspace {
         )
     }
 
-    fn section(&self, title: &'static str, cx: &Context<Self>) -> Div {
+    fn section(&self, title: &'static str, icon: Option<IconName>, cx: &Context<Self>) -> Div {
         h_flex()
+            .gap_2()
             .text_xs()
             .text_color(cx.theme().muted_foreground)
+            .children(icon.map(|icon| Icon::new(icon).xsmall()))
             .child(div().flex_1().child(title))
     }
 
@@ -680,7 +682,7 @@ impl Workspace {
             .child(
                 v_flex()
                     .gap_1()
-                    .child(self.section("Bots", cx).child(shown(
+                    .child(self.section("Bots", Some(IconName::Bot), cx).child(shown(
                         "add-bot",
                         add("add-bot", "New bot").on_click(
                             cx.listener(|this, _, window, cx| this.edit_bot(None, window, cx)),
@@ -695,7 +697,7 @@ impl Workspace {
                 v_flex()
                     .gap_1()
                     .child(
-                        self.section("Projects", cx)
+                        self.section("Projects", Some(IconName::Folder), cx)
                             .when(needs_you > 0, |header| {
                                 header.child(
                                     div()
@@ -729,7 +731,7 @@ impl Workspace {
             .child(
                 v_flex()
                     .gap_1()
-                    .child(self.section("Reminders", cx).child(shown(
+                    .child(self.section("Reminders", None, cx).child(shown(
                         "add-reminder",
                         add("add-reminder", "New reminder").on_click(
                             cx.listener(|this, _, window, cx| this.edit_reminder(None, window, cx)),
