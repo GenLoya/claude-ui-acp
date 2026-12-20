@@ -41,7 +41,7 @@ The Linux column says how the scenario was checked there:
 
 | Scenario | Linux | Windows | Notes |
 |---|---|---|---|
-| Add a folder | test | pending | The folder picker itself was not opened. |
+| Add a folder | test, screen | pending | The user added a folder with the picker. |
 | Add a duplicate | test | pending |  |
 | Remove | test | pending |  |
 | Select a session | test | pending |  |

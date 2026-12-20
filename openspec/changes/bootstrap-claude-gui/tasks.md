@@ -24,7 +24,7 @@
 
 ## 4. Projects (projects)
 
-- [ ] 4.1 Add a project via the native folder picker, with dedupe, removal (no file deletion) and a missing-folder warning; verify with domain unit tests for dedupe and remove, plus a manual folder-picker check
+- [x] 4.1 Add a project via the native folder picker, with dedupe, removal (no file deletion) and a missing-folder warning; verify with domain unit tests for dedupe and remove, plus a manual folder-picker check
 - [x] 4.2 Sidebar project items listing sessions with state, title and last activity, plus a new-session action; selecting one opens or focuses its tab; verify manually with two sessions in one project
 - [x] 4.3 Active-project tracking from the focused tab, driving the right panel; verify manually that switching tabs across projects switches the Git and Files views
 
