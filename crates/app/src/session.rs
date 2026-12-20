@@ -120,13 +120,16 @@ impl Session {
         &self.phase
     }
 
-    /// The title from Claude Code, or else the first message.
+    /// The title that Claude Code gave the session in this run of the app.
     pub fn title(&self) -> Option<&str> {
-        self.title.as_deref().or_else(|| {
-            self.chat.entries().iter().find_map(|entry| match entry {
-                Entry::User(message) => message.text.trim().lines().next(),
-                _ => None,
-            })
+        self.title.as_deref()
+    }
+
+    /// The first line of the first message, for a session without a title.
+    pub fn first_message(&self) -> Option<&str> {
+        self.chat.entries().iter().find_map(|entry| match entry {
+            Entry::User(message) => message.text.trim().lines().next(),
+            _ => None,
         })
     }
 

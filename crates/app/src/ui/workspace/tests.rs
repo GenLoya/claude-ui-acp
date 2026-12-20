@@ -579,8 +579,15 @@ fn lists_sessions_and_reopens_past_ones(cx: &mut TestAppContext) {
     assert!(top(&mut app, "session-n1") < top(&mut app, "session-p8"));
     app.click("session-p7");
     assert_eq!((app.opened(), app.state().layout.active_tab), (2, Some(0)));
-    app.send(1, Event::Title("Better".into()));
     let owner = Owner::Project(project);
+    let titles =
+        app.update(|this, _, cx| ["p7", "n1"].map(|id| this.session_title(&owner, id, cx)));
+    assert_eq!(
+        titles,
+        ["Old", "second"],
+        "a message is only a title for want of one"
+    );
+    app.send(1, Event::Title("Better".into()));
     let title = app.update(|this, _, cx| this.session_title(&owner, "n1", cx));
     assert_eq!(title, "Better");
 }

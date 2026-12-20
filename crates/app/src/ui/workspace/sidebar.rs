@@ -169,12 +169,16 @@ impl Workspace {
             let session = chat.session.read(cx);
             let known = rows.iter().position(|row| row.id == chat.id);
             let known = known.map(|index| rows.remove(index));
-            let title = session.title().map(str::to_owned);
+            let past = past.and_then(|past| past.iter().find(|it| it.id == chat.id));
+            let title = session
+                .title()
+                .or_else(|| past?.title.as_deref())
+                .or_else(|| session.first_message())
+                .unwrap_or("New session")
+                .to_owned();
             rows.push(SessionRow {
                 id: chat.id.clone(),
-                title: title
-                    .or_else(|| known.as_ref().map(|row| row.title.clone()))
-                    .unwrap_or_else(|| "New session".into()),
+                title,
                 last_activity: session
                     .last_activity()
                     .or(known.and_then(|row| row.last_activity)),
