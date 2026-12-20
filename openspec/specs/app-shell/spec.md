@@ -2,16 +2,26 @@
 
 ## Purpose
 
-Defines the main window: a left sidebar for bots and projects, a tabbed center area, a right panel for Git and files, and a status bar. Layout and open tabs persist across restarts.
+Defines the main window: bars of icons at both edges, a left sidebar for bots, projects and reminders, a tabbed center area, a right panel for Git, files and subagents, and a status bar. Layout and open tabs persist across restarts.
 
 ## Requirements
 
 ### Requirement: Workspace layout
-The app SHALL show a single main window with a left sidebar (Bots and Projects sections), a center tab area, a right panel with Git and Files tabs, and a bottom status bar.
+The app SHALL show a single main window with, from left to right: a bar of icons, a left sidebar, a center tab area, a right panel and another bar of icons. A status bar SHALL span the full width below them.
+
+The left icons SHALL be Bots, Projects and Reminders, with Settings at the bottom. The right icons SHALL be Git, Files and Subagents. Each side panel SHALL show one section at a time.
 
 #### Scenario: First launch
 - **WHEN** the user launches the app with no saved state
-- **THEN** the window shows empty Bots and Projects sections, an empty center area with a prompt to add a project, the right panel, and the status bar
+- **THEN** the window shows both bars of icons, the empty Projects section, an empty center area with a prompt to add a project, the right panel, and the status bar
+
+#### Scenario: Choose a section
+- **WHEN** the user clicks an icon whose section is not showing
+- **THEN** its side panel shows that section, and opens if it was hidden
+
+#### Scenario: Hide a panel from its icon
+- **WHEN** the user clicks the icon of the section that is showing
+- **THEN** its side panel hides
 
 #### Scenario: Toggle side panels
 - **WHEN** the user toggles the left sidebar or the right panel
@@ -25,7 +35,7 @@ The center area SHALL host tabs of two kinds, agent chats and files, which the u
 - **THEN** the tab closes and the session keeps running, still listed in the sidebar so it can be reopened
 
 ### Requirement: Persisted app state
-The app SHALL save projects, bots, scheduled reminders, panel visibility, panel sizes and open tabs to a local state store, and SHALL restore them on the next launch.
+The app SHALL save projects, bots, scheduled reminders, panel visibility, sections and sizes, and open tabs to a local state store, and SHALL restore them on the next launch.
 
 #### Scenario: Restart restores layout
 - **WHEN** the user quits with two file tabs and one chat tab open and relaunches

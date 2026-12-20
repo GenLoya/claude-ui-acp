@@ -1,4 +1,4 @@
-//! The left sidebar: bots, projects with their sessions, and reminders.
+//! The left sidebar: bots, projects with their sessions, or reminders.
 
 use std::{collections::HashSet, path::PathBuf};
 
@@ -6,7 +6,7 @@ use chrono::{DateTime, Local, Utc};
 use domain::{
     attention::Unseen,
     chat::SessionState,
-    state::{self, Bot, Layout, Owner, Project, Reminder, Schedule},
+    state::{self, Bot, Layout, LeftTab, Owner, Project, Reminder, Schedule},
 };
 use gpui::{
     AnyElement, App, Context, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -207,7 +207,12 @@ impl Workspace {
         )
     }
 
-    fn section(&self, title: &'static str, icon: IconName, cx: &Context<Self>) -> Div {
+    fn section(
+        &self,
+        title: &'static str,
+        icon: gpui_kit_assets::IconName,
+        cx: &Context<Self>,
+    ) -> Div {
         h_flex()
             .gap_2()
             .text_xs()
@@ -681,82 +686,82 @@ impl Workspace {
         };
         let needs_you = self.count(SessionState::NeedsYou, cx);
         let state = &self.state;
+        let section = match state.layout.left_tab {
+            LeftTab::Bots => v_flex()
+                .gap_1()
+                .child(
+                    self.section("Bots", gpui_kit_assets::IconName::Bot, cx)
+                        .child(shown(
+                            "add-bot",
+                            add("add-bot", "New bot").on_click(
+                                cx.listener(|this, _, window, cx| this.edit_bot(None, window, cx)),
+                            ),
+                        )),
+                )
+                .when(state.bots.is_empty(), |list| {
+                    list.child(empty("No bots yet"))
+                })
+                .children(state.bots.iter().map(|bot| self.render_bot(bot, cx))),
+            LeftTab::Projects => v_flex()
+                .gap_1()
+                .child(
+                    self.section("Projects", gpui_kit_assets::IconName::FolderBookmark, cx)
+                        .when(needs_you > 0, |header| {
+                            header.child(
+                                div()
+                                    .debug_selector(move || format!("need-you-{needs_you}"))
+                                    .px_2()
+                                    .rounded_full()
+                                    .bg(cx.theme().warning)
+                                    .text_color(cx.theme().background)
+                                    .child(needs_you.to_string()),
+                            )
+                        })
+                        .child(shown(
+                            "add-project",
+                            add("add-project", "Add project").on_click(
+                                cx.listener(|this, _, window, cx| this.pick_project(window, cx)),
+                            ),
+                        )),
+                )
+                .when(state.projects.is_empty(), |list| {
+                    list.child(empty("No projects yet"))
+                })
+                .children(
+                    state
+                        .projects
+                        .iter()
+                        .map(|project| self.render_project(project, cx)),
+                ),
+            LeftTab::Reminders => v_flex()
+                .gap_1()
+                .child(
+                    self.section("Reminders", gpui_kit_assets::IconName::Bell, cx)
+                        .child(shown(
+                            "add-reminder",
+                            add("add-reminder", "New reminder").on_click(cx.listener(
+                                |this, _, window, cx| this.edit_reminder(None, window, cx),
+                            )),
+                        )),
+                )
+                .when(state.reminders.is_empty(), |list| {
+                    list.child(empty("No reminders yet"))
+                })
+                .children(
+                    state
+                        .reminders
+                        .iter()
+                        .map(|it| self.render_reminder(it, cx)),
+                ),
+        };
         v_flex()
             .id("sidebar")
             .debug_selector(|| "sidebar".into())
             .size_full()
             .overflow_y_scroll()
             .p_3()
-            .gap_4()
             .bg(cx.theme().sidebar)
-            .child(
-                v_flex()
-                    .gap_1()
-                    .child(self.section("Bots", IconName::Bot, cx).child(shown(
-                        "add-bot",
-                        add("add-bot", "New bot").on_click(
-                            cx.listener(|this, _, window, cx| this.edit_bot(None, window, cx)),
-                        ),
-                    )))
-                    .when(state.bots.is_empty(), |list| {
-                        list.child(empty("No bots yet"))
-                    })
-                    .children(state.bots.iter().map(|bot| self.render_bot(bot, cx))),
-            )
-            .child(
-                v_flex()
-                    .gap_1()
-                    .child(
-                        self.section("Projects", IconName::Folder, cx)
-                            .when(needs_you > 0, |header| {
-                                header.child(
-                                    div()
-                                        .debug_selector(move || format!("need-you-{needs_you}"))
-                                        .px_2()
-                                        .rounded_full()
-                                        .bg(cx.theme().warning)
-                                        .text_color(cx.theme().background)
-                                        .child(needs_you.to_string()),
-                                )
-                            })
-                            .child(shown(
-                                "add-project",
-                                add("add-project", "Add project").on_click(
-                                    cx.listener(|this, _, window, cx| {
-                                        this.pick_project(window, cx)
-                                    }),
-                                ),
-                            )),
-                    )
-                    .when(state.projects.is_empty(), |list| {
-                        list.child(empty("No projects yet"))
-                    })
-                    .children(
-                        state
-                            .projects
-                            .iter()
-                            .map(|project| self.render_project(project, cx)),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .gap_1()
-                    .child(self.section("Reminders", IconName::Bell, cx).child(shown(
-                        "add-reminder",
-                        add("add-reminder", "New reminder").on_click(
-                            cx.listener(|this, _, window, cx| this.edit_reminder(None, window, cx)),
-                        ),
-                    )))
-                    .when(state.reminders.is_empty(), |list| {
-                        list.child(empty("No reminders yet"))
-                    })
-                    .children(
-                        state
-                            .reminders
-                            .iter()
-                            .map(|it| self.render_reminder(it, cx)),
-                    ),
-            )
+            .child(section)
     }
 }
 

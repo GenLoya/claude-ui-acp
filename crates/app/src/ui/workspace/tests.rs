@@ -7,7 +7,7 @@ use std::{
 
 use domain::{
     chat::{PermissionOption, SessionState, ToolUpdate, TurnEnd, Update},
-    state::{Reminder, RightTab, Schedule, Tab},
+    state::{LeftTab, Reminder, RightTab, Schedule, Tab},
     usage::UsageLevel,
 };
 use futures::{
@@ -28,6 +28,9 @@ use crate::{
 };
 
 const WIDTH: f32 = 1400.;
+
+/// What the bars of icons leave to the panels.
+const PANELS: f32 = WIDTH - 2. * rails::RAIL_WIDTH;
 
 /// A session that a test plays the adapter of.
 struct Opened {
@@ -329,40 +332,74 @@ fn toggling_a_panel_gives_its_space_to_the_center(cx: &mut TestAppContext) {
     let mut app = Fixture::new(cx);
     assert_eq!(app.width("sidebar"), Some(300.));
     assert_eq!(app.width("right-panel"), Some(380.));
-    assert_eq!(app.width("center"), Some(WIDTH - 680.));
+    assert_eq!(app.width("center"), Some(PANELS - 680.));
     assert_eq!(app.width("status-bar"), Some(WIDTH));
 
     app.keys(secondary!("b"));
     assert_eq!(app.width("sidebar"), None);
-    assert_eq!(app.width("center"), Some(WIDTH - 380.));
+    assert_eq!(app.width("center"), Some(PANELS - 380.));
 
     app.keys(secondary!("alt-b"));
     assert_eq!(app.width("right-panel"), None);
-    assert_eq!(app.width("center"), Some(WIDTH));
+    assert_eq!(app.width("center"), Some(PANELS));
 
     app.keys(secondary!("b"));
     app.keys(secondary!("alt-b"));
     assert_eq!(app.width("sidebar"), Some(300.));
-    assert_eq!(app.width("center"), Some(WIDTH - 680.));
+    assert_eq!(app.width("center"), Some(PANELS - 680.));
+}
+
+#[gpui::test]
+fn the_icons_at_the_edges_choose_and_hide_the_panels(cx: &mut TestAppContext) {
+    let mut app = Fixture::new(cx);
+    assert!(app.shows("add-project") && !app.shows("add-bot"));
+    app.click("left-Bots");
+    assert!(app.shows("add-bot") && !app.shows("add-project"));
+    app.click("left-Bots");
+    assert!(!app.shows("sidebar"));
+    app.click("left-Reminders");
+    assert!(app.shows("sidebar") && app.shows("add-reminder"));
+
+    app.click("right-Agents");
+    assert!(app.shows("agents"));
+    app.click("right-Agents");
+    assert!(!app.shows("right-panel"));
+    app.click("right-Files");
+    assert!(app.shows("right-panel"));
+
+    let layout = app.saved().layout;
+    assert_eq!(
+        (layout.left_tab, layout.right_tab),
+        (LeftTab::Reminders, RightTab::Files)
+    );
 }
 
 #[gpui::test]
 fn dragging_a_divider_resizes_and_records_the_width(cx: &mut TestAppContext) {
     let mut app = Fixture::new(cx);
     let none = Modifiers::default();
-    app.cx
-        .simulate_mouse_down(point(px(300.), px(400.)), MouseButton::Left, none);
+    app.cx.simulate_mouse_down(
+        point(px(rails::RAIL_WIDTH + 300.), px(400.)),
+        MouseButton::Left,
+        none,
+    );
     for x in [310., 350., 400.] {
-        app.cx
-            .simulate_mouse_move(point(px(x), px(400.)), MouseButton::Left, none);
+        app.cx.simulate_mouse_move(
+            point(px(rails::RAIL_WIDTH + x), px(400.)),
+            MouseButton::Left,
+            none,
+        );
         app.settle();
     }
-    app.cx
-        .simulate_mouse_up(point(px(400.), px(400.)), MouseButton::Left, none);
+    app.cx.simulate_mouse_up(
+        point(px(rails::RAIL_WIDTH + 400.), px(400.)),
+        MouseButton::Left,
+        none,
+    );
     app.settle();
 
     assert_eq!(app.width("sidebar"), Some(400.));
-    assert_eq!(app.width("center"), Some(WIDTH - 780.));
+    assert_eq!(app.width("center"), Some(PANELS - 780.));
     let layout = app.saved().layout;
     assert_eq!((layout.left_width, layout.right_width), (400., 380.));
 }
@@ -647,6 +684,7 @@ fn the_right_panel_follows_the_focused_tab(cx: &mut TestAppContext) {
 #[gpui::test]
 fn bots_are_created_edited_used_and_deleted(cx: &mut TestAppContext) {
     let mut app = Fixture::new(cx);
+    app.click("left-Bots");
     app.click("add-bot");
     app.fill("Name", "Notes");
     app.fill("Folder", "/no/such/folder");
@@ -724,6 +762,7 @@ fn a_bot_resumes_its_chat_after_a_restart(cx: &mut TestAppContext) {
         state.bot_mut(&id).unwrap().set_primary_session("b1".into());
     };
     let mut app = Fixture::with(folder(), FakeClaude::default(), with_bot, cx);
+    app.click("left-Bots");
     app.click("bot-Notes");
     let start = app.claude.opened.borrow()[0].start.clone();
     assert_eq!(
@@ -786,6 +825,7 @@ fn tells_what_happens_in_chats_that_are_not_watched(cx: &mut TestAppContext) {
         ("app", "first needs your input")
     );
     assert!(app.shows("need-you-1") && app.shows("project-needs-you-app"));
+    assert!(app.shows("left-Projects-needs-you") && !app.shows("left-Bots-needs-you"));
 
     // A click on the notification opens the chat.
     let unseen = |app: &mut Fixture| app.update(|this, _, _| this.chat("s1").unwrap().unseen.get());
@@ -854,6 +894,7 @@ fn reminders_fire_once_and_missed_ones_at_launch(cx: &mut TestAppContext) {
     );
     assert!(app.saved().reminders[0].next_fire > Some(chrono::Utc::now()));
 
+    app.click("left-Reminders");
     app.click("add-reminder");
     app.keys("enter");
     assert!(app.shows("reminder-form"), "a title is needed");
@@ -1242,6 +1283,7 @@ fn works_with_real_claude(cx: &mut TestAppContext) {
     assert!(shown.1 == domain::chat::ToolStatus::Done && !shown.2.is_empty());
 
     // The bot has its role, which is not a message.
+    app.click("left-Bots");
     app.click("bot-Fruit");
     real_turn(&mut app, "Say hello.", |_| {});
     assert!(
@@ -1276,6 +1318,7 @@ fn works_with_real_claude(cx: &mut TestAppContext) {
     layout.save(&state_path).unwrap();
     let mut app = Fixture::with(root, real(), |_, _| {}, &mut cx.cx);
     let row = format!("session-{session}");
+    app.click("left-Projects");
     app.wait_up_to(limit, "the past session", |app| app.shows(&row));
     let owner = Owner::Project(project);
     let title = app.update(|this, _, cx| this.session_title(&owner, &session, cx));

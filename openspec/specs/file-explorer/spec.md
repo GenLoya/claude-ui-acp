@@ -7,7 +7,7 @@ Shows the active project's files as a tree in the right panel so the user can fi
 ## Requirements
 
 ### Requirement: Project file tree
-The Files tab SHALL show the active project's folder as a lazily expanded tree, folders first then files, each sorted by name. Entries matched by the project's `.gitignore` and the `.git` folder SHALL be hidden by default.
+The Files section SHALL show the active project's folder as a lazily expanded tree, folders first then files, each sorted by name. Entries matched by the project's `.gitignore` and the `.git` folder SHALL be hidden by default.
 
 #### Scenario: Expand a folder
 - **WHEN** the user expands a folder

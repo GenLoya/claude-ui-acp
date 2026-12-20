@@ -18,7 +18,7 @@ The system SHALL raise a desktop notification when a session or bot changes to n
 - **THEN** no desktop notification is raised
 
 ### Requirement: Needs-you indicators
-The sidebar SHALL mark projects, sessions and bots that need the user, and the Projects header SHALL show the count of sessions needing the user.
+The sidebar SHALL mark projects, sessions and bots that need the user, and the Projects header SHALL show the count of sessions needing the user. The Bots and Projects icons SHALL be marked while one of their sessions needs the user.
 
 #### Scenario: Indicator cleared
 - **WHEN** the user opens a session that was marked needs-you or done

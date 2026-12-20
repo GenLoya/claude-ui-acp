@@ -3,6 +3,7 @@
 mod attention;
 mod dialogs;
 mod panels;
+mod rails;
 mod sidebar;
 mod status_bar;
 mod tabs;
@@ -351,7 +352,15 @@ impl Render for Workspace {
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(div().flex_1().min_h_0().child(panels))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.render_left_rail(cx))
+                    .child(div().flex_1().min_w_0().h_full().child(panels))
+                    .child(self.render_right_rail(cx)),
+            )
             .child(self.render_status_bar(cx))
             .children(self.quick_open.as_ref().map(|(view, _)| {
                 deferred(

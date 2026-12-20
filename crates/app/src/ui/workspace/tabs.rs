@@ -14,7 +14,7 @@ use gpui::{
     div, prelude::FluentBuilder as _,
 };
 use gpui_component::{
-    ActiveTheme as _, IconName, Selectable as _, Sizable as _, WindowExt as _,
+    ActiveTheme as _, IconName, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     tab::{Tab, TabBar},
@@ -655,14 +655,6 @@ impl Workspace {
     }
 
     pub(super) fn render_center(&self, cx: &Context<Self>) -> impl IntoElement {
-        let toggle = |id: &'static str, icon, tooltip: &'static str, shown| {
-            Button::new(id)
-                .ghost()
-                .small()
-                .icon(icon)
-                .tooltip(tooltip)
-                .selected(shown)
-        };
         let layout = &self.state.layout;
         v_flex()
             .debug_selector(|| "center".into())
@@ -680,29 +672,7 @@ impl Workspace {
                     .when_some(layout.active_tab, |bar, index| bar.selected_index(index))
                     .on_click(cx.listener(|this, index: &usize, window, cx| {
                         this.activate_tab(*index, window, cx);
-                    }))
-                    .prefix(
-                        h_flex().px_1().child(
-                            toggle(
-                                "toggle-left",
-                                IconName::PanelLeft,
-                                "Toggle sidebar",
-                                layout.left_visible,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_left(cx))),
-                        ),
-                    )
-                    .suffix(
-                        h_flex().px_1().child(
-                            toggle(
-                                "toggle-right",
-                                IconName::PanelRight,
-                                "Toggle right panel",
-                                layout.right_visible,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_right(cx))),
-                        ),
-                    ),
+                    })),
             )
             .child(div().flex_1().min_h_0().child(self.render_tab_content(cx)))
     }

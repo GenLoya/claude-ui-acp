@@ -1,7 +1,7 @@
 //! The dialogs that the sidebar and the status bar open.
 
 use chrono::Local;
-use domain::state::{Owner, Project};
+use domain::state::{LeftTab, Owner, Project};
 use gpui::{AppContext as _, Context, PathPromptOptions, Window};
 
 use super::Workspace;
@@ -59,6 +59,7 @@ impl Workspace {
     ) {
         self.collapsed.remove(&Owner::Project(path.clone()));
         self.selected = Some(path);
+        self.state.layout.left_tab = LeftTab::Projects;
         self.check_folders();
         self.update_active_project(window, cx);
         self.save(cx);

@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use gpui::{AssetSource, Result, SharedString};
 
-gpui_kit_assets::icon_assets!(ExtraIcons, [MessageSquare]);
+gpui_kit_assets::icon_assets!(ExtraIcons, [FolderBookmark, GitMerge, MessageSquare]);
 
 /// The icons of the UI kit, and the ones that it leaves out.
 pub struct Assets;

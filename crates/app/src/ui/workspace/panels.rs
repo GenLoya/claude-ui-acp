@@ -6,13 +6,9 @@ use domain::state::{self, RightTab};
 use futures::StreamExt as _;
 use gpui::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _,
+    Styled as _, Subscription, Task, Window, div,
 };
-use gpui_component::{
-    ActiveTheme as _,
-    tab::{Tab, TabBar},
-    v_flex,
-};
+use gpui_component::{ActiveTheme as _, v_flex};
 use ignore::gitignore::Gitignore;
 
 use super::Workspace;
@@ -154,13 +150,7 @@ impl Workspace {
     }
 
     pub(super) fn render_right_panel(&self, cx: &Context<Self>) -> impl IntoElement {
-        const TABS: [(RightTab, &str); 3] = [
-            (RightTab::Git, "Git"),
-            (RightTab::Files, "Files"),
-            (RightTab::Agents, "Agents"),
-        ];
         let right_tab = self.state.layout.right_tab;
-        let selected = TABS.iter().position(|(tab, _)| *tab == right_tab);
         let panels = self
             .active_folder()
             .and_then(|folder| self.project_panels.get(&folder));
@@ -173,20 +163,6 @@ impl Workspace {
         v_flex()
             .debug_selector(|| "right-panel".into())
             .size_full()
-            .child(
-                TabBar::new("right-tabs")
-                    .w_full()
-                    .children(TABS.map(|(_, label)| {
-                        Tab::new()
-                            .label(label)
-                            .debug_selector(move || format!("right-{label}"))
-                    }))
-                    .when_some(selected, |bar, index| bar.selected_index(index))
-                    .on_click(cx.listener(|this, index: &usize, _, cx| {
-                        this.state.layout.right_tab = TABS[*index].0;
-                        this.save(cx);
-                    })),
-            )
             .child(div().flex_1().min_h_0().children(content.or_else(|| {
                 let text = div()
                     .p_3()

@@ -135,6 +135,7 @@ pub struct Layout {
     /// Panel widths in logical pixels.
     pub left_width: f32,
     pub right_width: f32,
+    pub left_tab: LeftTab,
     pub right_tab: RightTab,
     pub tabs: Vec<Tab>,
     /// Index into `tabs`.
@@ -148,11 +149,20 @@ impl Default for Layout {
             right_visible: true,
             left_width: 300.0,
             right_width: 380.0,
+            left_tab: LeftTab::Projects,
             right_tab: RightTab::Git,
             tabs: Vec::new(),
             active_tab: None,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeftTab {
+    Bots,
+    Projects,
+    Reminders,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

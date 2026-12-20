@@ -158,12 +158,7 @@ impl Workspace {
                             .text_color(cx.theme().warning)
                             .child(format!("{needs_you} {text}")),
                     )
-                })
-                .right(div().debug_selector(|| "settings".into()).child(
-                    button("settings", IconName::Settings, "Settings").on_click(
-                        cx.listener(|this, _, window, cx| this.edit_settings(window, cx)),
-                    ),
-                )),
+                }),
         )
     }
 }
