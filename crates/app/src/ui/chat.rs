@@ -130,6 +130,12 @@ impl ChatView {
         &self.session
     }
 
+    /// Attaches the images among `paths` to the message, and mentions the other files.
+    pub fn attach(&self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        self.input
+            .update(cx, |input, cx| input.add_files(paths, window, cx));
+    }
+
     /// Puts the cursor in the message input.
     pub fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| input.focus(window, cx));
@@ -686,9 +692,7 @@ impl Render for ChatView {
             .size_full()
             .drag_over::<ExternalPaths>(|style, _, _, cx| style.bg(cx.theme().drop_target))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
-                let paths = paths.paths().to_vec();
-                this.input
-                    .update(cx, |input, cx| input.add_files(paths, window, cx));
+                this.attach(paths.paths().to_vec(), window, cx);
             }))
             .child(
                 div().flex_1().min_h_0().child(

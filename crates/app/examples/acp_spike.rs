@@ -1,6 +1,6 @@
-//! Spike (task 1.3): drives the Claude Code ACP adapter through one short turn.
+//! Records what the Claude Code ACP adapter sends during a few short turns.
 //!
-//! Usage: `acp_spike <session-cwd> <output-dir> [prompt]`
+//! Usage: `acp_spike <session-cwd> <output-dir> [prompt]...`
 //!
 //! The session asks before each change, and the spike allows every request once.
 //!
@@ -30,7 +30,7 @@ use agent_client_protocol::{
         },
     },
 };
-use claude_ui::adapters::acp::adapter_command;
+use claude_ui::adapters::acp::{adapter_command, client_capabilities};
 use serde_json::{Value, json};
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -38,9 +38,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (Some(cwd), Some(out)) = (args.next(), args.next()) else {
         return Err("usage: acp_spike <session-cwd> <output-dir>".into());
     };
-    let prompt = args
-        .next()
-        .map_or("say hi".into(), |text| text.to_string_lossy().into_owned());
+    let mut prompts: Vec<_> = args
+        .map(|text| text.to_string_lossy().into_owned())
+        .collect();
+    if prompts.is_empty() {
+        prompts.push("say hi".into());
+    }
     let cwd = std::path::absolute(cwd)?;
     fs::create_dir_all(&cwd)?;
     fs::create_dir_all(&out)?;
@@ -94,9 +97,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                 agent_client_protocol::on_receive_notification!(),
             )
             .connect_with(agent, async move |cx: ConnectionTo<Agent>| {
-                cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
-                    .block_task()
-                    .await?;
+                cx.send_request(
+                    InitializeRequest::new(ProtocolVersion::V1)
+                        .client_capabilities(client_capabilities()),
+                )
+                .block_task()
+                .await?;
                 let session = cx
                     .send_request(NewSessionRequest::new(cwd))
                     .block_task()
@@ -107,14 +113,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                 ))
                 .block_task()
                 .await?;
-                let turn = cx
-                    .send_request(PromptRequest::new(
-                        session.session_id,
-                        vec![ContentBlock::Text(TextContent::new(prompt))],
-                    ))
-                    .block_task()
-                    .await?;
-                println!("stop reason: {:?}", turn.stop_reason);
+                for prompt in prompts {
+                    let turn = cx
+                        .send_request(PromptRequest::new(
+                            session.session_id.clone(),
+                            vec![ContentBlock::Text(TextContent::new(prompt))],
+                        ))
+                        .block_task()
+                        .await?;
+                    println!("stop reason: {:?}", turn.stop_reason);
+                }
                 cx.send_request(UntypedMessage::new("quota/status", json!({}))?)
                     .block_task()
                     .await

@@ -857,4 +857,55 @@ mod tests {
         assert_eq!(chunk("R0lGODlh").images.len(), 1);
         assert_eq!(chunk("not base64").text, "[image]");
     }
+
+    #[test]
+    fn replays_recorded_commands() {
+        let (chat, _) = replay(include_str!(
+            "../../../tests/fixtures/acp/command_output.jsonl"
+        ));
+        let calls: Vec<_> = chat
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Tool(tool) => Some((tool.status, tool.output.clone()?)),
+                _ => None,
+            })
+            .collect();
+        let [failed, background, _, long] = &calls[..] else {
+            panic!("{calls:?}")
+        };
+        // Its colors are gone.
+        let text = "Exit code 3\nline 1\nline 2\nline 3\nred";
+        assert_eq!((failed.0, failed.1.text()), (ToolStatus::Failed, text));
+        assert_eq!(failed.1.exit_code, Some(3));
+        assert!(
+            background
+                .1
+                .text()
+                .starts_with("Command running in background")
+        );
+        assert_eq!(background.1.exit_code, None);
+        // The result has the whole output again, which shows once.
+        let lines: Vec<_> = (1..=12).map(|line| format!("line {line}")).collect();
+        assert_eq!(long.1.text(), lines.join("\n"));
+        assert_eq!(long.1.exit_code, Some(0));
+    }
+
+    #[test]
+    fn replays_a_recorded_compaction() {
+        let (chat, _) = replay(include_str!("../../../tests/fixtures/acp/compaction.jsonl"));
+        let compactions: Vec<_> = chat
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Compaction(compaction) => Some(compaction),
+                _ => None,
+            })
+            .collect();
+        let [compaction] = compactions[..] else {
+            panic!("{compactions:?}")
+        };
+        assert_eq!(compaction.status, CompactionStatus::Done);
+        assert!(compaction.summary.contains("Primary Request"));
+    }
 }

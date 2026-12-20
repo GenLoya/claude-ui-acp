@@ -1726,3 +1726,209 @@ fn reconnects_with_the_chat_in_place(cx: &mut TestAppContext) {
     app.send(1, Event::Failed(failure));
     assert!(app.shows("problem") && app.shows("entry-0"));
 }
+
+impl<'a> Fixture<'a> {
+    /// A project that uses a small model, with real Claude Code.
+    fn real(root: tempfile::TempDir, cx: &'a mut TestAppContext) -> Self {
+        let claude = FakeClaude {
+            real: true,
+            ..Default::default()
+        };
+        let project = root.path().join("app");
+        fs::create_dir_all(project.join(".claude")).unwrap();
+        fs::write(
+            project.join(".claude/settings.json"),
+            r#"{"model":"haiku"}"#,
+        )
+        .unwrap();
+        let mut app = Self::with(root, claude, |_, _| {}, cx);
+        app.add_project("app");
+        app
+    }
+
+    /// Ends the app as a restart does. The next one starts without tabs.
+    fn quit(self) -> (tempfile::TempDir, &'a mut VisualTestContext) {
+        let Self {
+            folder,
+            workspace,
+            cx,
+            ..
+        } = self;
+        workspace.update(cx, |this, _| this.chats.clear());
+        drop(workspace);
+        let path = folder.path().join("state/state.json");
+        let mut state = AppState::load(&path).unwrap();
+        while !state.layout.tabs.is_empty() {
+            state.layout.close_tab(0);
+        }
+        state.save(&path).unwrap();
+        (folder, cx)
+    }
+
+    fn wait_open(&mut self) {
+        self.wait_up_to(MINUTE, "opening", |app| !app.shows("activity"));
+    }
+
+    fn entries(&mut self) -> usize {
+        self.update(|this, _, cx| {
+            let chat = this.chats.last().expect("a chat");
+            chat.session.read(cx).chat().entries().len()
+        })
+    }
+}
+
+const MINUTE: Duration = Duration::from_secs(60);
+
+#[gpui::test]
+#[ignore = "runs real Claude turns, and needs ImageMagick"]
+fn real_claude_sees_images(cx: &mut TestAppContext) {
+    let mut app = Fixture::real(folder(), cx);
+    app.click("new-session-app");
+    app.wait_open();
+    let image = |name: &str, arguments: &[&str]| {
+        let path = app.folder.path().join(name);
+        let made = Process::new("magick").args(arguments).arg(&path).status();
+        assert!(made.unwrap().success());
+        path
+    };
+    let red = image("red.png", &["-size", "200x200", "xc:red"]);
+    // Noise does not compress.
+    let noise = [
+        "-size",
+        "1270x1270",
+        "xc:#807f81",
+        "+noise",
+        "Random",
+        "-type",
+        "TrueColor",
+        "-depth",
+        "8",
+    ];
+    let large = image("large.png", &noise);
+    let size = fs::metadata(&large).unwrap().len();
+    eprintln!("the large image has {size} bytes");
+    assert!((4_500_000..5 * 1024 * 1024).contains(&size));
+
+    for (path, question, expected) in [
+        (red, "Which color is this? Answer with one word.", "red"),
+        (large, "Is this a photo of a cat? Answer yes or no.", "no"),
+    ] {
+        app.update(|this, window, cx| {
+            let view = this.chats[0].view.clone();
+            view.update(cx, |view, cx| view.attach(vec![path], window, cx));
+        });
+        app.wait_for("the image", |app| app.shows("image-0"));
+        real_turn(&mut app, question, |_| {});
+        let answer = last_chat(&mut app).2.to_lowercase();
+        assert!(answer.contains(expected), "{answer}");
+    }
+    let context = app.update(|this, _, cx| this.chats[0].session.read(cx).context());
+    eprintln!("{context:?}");
+    assert!(context.is_some());
+}
+
+#[gpui::test]
+#[ignore = "runs real Claude turns"]
+fn real_claude_asks_a_question(cx: &mut TestAppContext) {
+    let mut app = Fixture::real(folder(), cx);
+    app.click("new-session-app");
+    app.wait_open();
+    let mut answered = false;
+    real_turn(
+        &mut app,
+        "Use the AskUserQuestion tool to ask me which color I prefer, with the options Red and \
+         Blue. Then answer with only the color that I chose.",
+        |app| {
+            if !answered && app.shows("pick-question_0-Blue") {
+                let (_, state, _) = last_chat(app);
+                assert_eq!(state, SessionState::NeedsYou);
+                app.click("pick-question_0-Blue");
+                app.click("send-form-1");
+                answered = true;
+            }
+        },
+    );
+    assert!(answered);
+    let answer = last_chat(&mut app).2;
+    assert!(answer.to_lowercase().contains("blue"), "{answer}");
+}
+
+#[gpui::test]
+#[ignore = "runs real Claude turns"]
+fn real_sessions_are_managed(cx: &mut TestAppContext) {
+    let mut app = Fixture::real(folder(), cx);
+    let owner = Owner::Project(app.folder.path().join("app"));
+    app.click("new-session-app");
+    app.wait_open();
+    let original = real_turn(&mut app, "Remember the word zebra. Answer only ok.", |_| {});
+    let word = "Which word did I ask you to remember? Answer with that word only.";
+    let remembers = |app: &mut Fixture| {
+        let answer = last_chat(app).2.to_lowercase();
+        assert!(answer.contains("zebra"), "{answer}");
+    };
+
+    // Only this session runs an adapter.
+    let children = Process::new("pgrep")
+        .args(["-P", &std::process::id().to_string()])
+        .output();
+    let children = String::from_utf8(children.unwrap().stdout).unwrap();
+    let adapters: Vec<_> = children
+        .lines()
+        .filter(|pid| {
+            let command = fs::read_to_string(format!("/proc/{pid}/cmdline"));
+            command.is_ok_and(|command| command.contains("claude-agent-acp"))
+        })
+        .collect();
+    assert_eq!(adapters.len(), 1, "{children}");
+    assert!(
+        Process::new("kill")
+            .arg(adapters[0])
+            .status()
+            .unwrap()
+            .success()
+    );
+    app.wait_for("the failure", |app| app.shows("problem"));
+    let before = app.entries();
+    app.click("retry");
+    app.wait_open();
+    assert_eq!(app.entries(), before, "nothing is loaded again");
+    real_turn(&mut app, word, |_| {});
+    remembers(&mut app);
+
+    // Rename it once it does not run any more.
+    app.click("close-tab-0");
+    let idle = format!("busy-{original}");
+    app.session_menu(&original, RENAME);
+    app.fill("Title", "Animals");
+    app.keys("enter");
+    app.wait_up_to(MINUTE, "renaming", |app| !app.shows(&idle));
+    let (root, cx) = app.quit();
+    let mut app = Fixture::real(root, &mut cx.cx);
+    let row = format!("session-{original}");
+    app.wait_up_to(MINUTE, "the list", |app| app.shows(&row));
+    assert_eq!(app.title(&owner, &original), "Animals");
+
+    // The fork knows the past, and the original does not know the fork.
+    app.session_menu(&original, FORK);
+    app.wait_up_to(MINUTE, "the fork", |app| app.shows("entry-0"));
+    app.wait_open();
+    let copied = app.entries();
+    let fork = real_turn(&mut app, word, |_| {});
+    assert_ne!(fork, original);
+    remembers(&mut app);
+    app.click(&row);
+    app.wait_up_to(MINUTE, "the original", |app| app.shows("entry-0"));
+    app.wait_open();
+    assert_eq!(app.entries(), copied);
+
+    // Deleting it while it is open removes its history, and only that.
+    app.session_menu(&original, DELETE);
+    app.keys("enter");
+    app.wait_up_to(MINUTE, "the deletion", |app| !app.shows(&row));
+    assert!(!app.shows("notice"));
+    let (root, cx) = app.quit();
+    let mut app = Fixture::real(root, &mut cx.cx);
+    let fork = format!("session-{fork}");
+    app.wait_up_to(MINUTE, "the list", |app| app.shows(&fork));
+    assert!(!app.shows(&row));
+}

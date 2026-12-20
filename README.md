@@ -32,7 +32,7 @@ cargo test -p claude-ui --test acp_adapter -- --ignored   # two short turns with
 
 ```sh
 cargo run -p claude-ui --example editor_spike -- <file.rs>
-cargo run -p claude-ui --example acp_spike -- <session-folder> <output-folder> [prompt]   # runs one Claude turn and allows what it asks
+cargo run -p claude-ui --example acp_spike -- <session-folder> <output-folder> [prompt]...   # runs a Claude turn for each prompt and allows what it asks
 cargo run -p claude-ui --example chat_view -- <session-folder> <prompt>   # shows one real turn in the app window
 ```
 

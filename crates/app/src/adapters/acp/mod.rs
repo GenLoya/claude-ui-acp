@@ -407,11 +407,12 @@ fn failure(command: String, error: &Error, stderr: &Mutex<VecDeque<String>>) -> 
     }
 }
 
-async fn initialize(cx: &ConnectionTo<Agent>) -> Result<Features, Error> {
+/// What the app supports. Agents send some things only to clients that say so.
+pub fn client_capabilities() -> ClientCapabilities {
     let files = FileSystemCapabilities::new()
         .read_text_file(true)
         .write_text_file(true);
-    let capabilities = ClientCapabilities::new()
+    ClientCapabilities::new()
         .fs(files)
         .session(
             ClientSessionCapabilities::new()
@@ -423,11 +424,14 @@ async fn initialize(cx: &ConnectionTo<Agent>) -> Result<Features, Error> {
         .meta(Meta::from_iter([(
             "terminal_output_delta".into(),
             true.into(),
-        )]));
+        )]))
+}
+
+async fn initialize(cx: &ConnectionTo<Agent>) -> Result<Features, Error> {
     let initialized = cx
         .send_request(
             InitializeRequest::new(ProtocolVersion::V1)
-                .client_capabilities(capabilities)
+                .client_capabilities(client_capabilities())
                 .client_info(Implementation::new("claude-ui", env!("CARGO_PKG_VERSION"))),
         )
         .block_task()

@@ -1,0 +1,7 @@
+{"from": "client", "message": {"jsonrpc": "2.0", "id": "id-1", "method": "session/prompt", "params": {"sessionId": "session-1", "prompt": [{"type": "text", "text": "Say hi and nothing else."}]}}}
+{"from": "agent", "message": {"jsonrpc": "2.0", "id": "id-1", "result": {"stopReason": "end_turn"}}}
+{"from": "client", "message": {"jsonrpc": "2.0", "id": "id-2", "method": "session/prompt", "params": {"sessionId": "session-1", "prompt": [{"type": "text", "text": "/compact"}]}}}
+{"from": "agent", "message": {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "session-1", "update": {"sessionUpdate": "compaction_update", "compactionId": "id-3", "status": "in_progress"}}}}
+{"from": "agent", "message": {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "session-1", "update": {"sessionUpdate": "compaction_update", "compactionId": "id-3", "status": "completed", "summary": [{"type": "text", "text": "1. Primary Request and Intent:\n   The user sent a single message, \"Say hi and nothing else.\" I replied \"Hi\"."}]}}}}
+{"from": "agent", "message": {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "session-1", "update": {"sessionUpdate": "compaction_update", "compactionId": "id-3", "status": "completed"}}}}
+{"from": "agent", "message": {"jsonrpc": "2.0", "id": "id-2", "result": {"stopReason": "end_turn"}}}

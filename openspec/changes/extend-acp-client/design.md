@@ -10,7 +10,7 @@ Zed was read at commit `ea378e1a` (crates `agent_servers` and `acp_thread`) and 
 - The adapter sends question forms, compactions, notices and raw command output only to clients that advertise them. It turns `AskUserQuestion` off when forms are not supported.
 - The adapter advertises `resume`, `fork`, `delete`, `title` and image prompts, all in v1.
 - The adapter never asks the client to run a terminal (`terminal/*`).
-- The adapter sends the output of a command while it runs, about every 0.5 s, but only to a client that advertises `_meta.terminal_output_delta`. Zed advertises `_meta.terminal_output`, and gets the output in one piece with the result.
+- The adapter sends the output of a command while it runs, about every second, but only to a client that advertises `_meta.terminal_output_delta`. Zed advertises `_meta.terminal_output`, and gets the output in one piece with the result. In the recordings, the first output came after about 4 s, so a shorter command still shows its output at its end.
 
 ## Goals / Non-Goals
 

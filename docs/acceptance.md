@@ -1,12 +1,12 @@
 # Acceptance
 
-Result of each spec scenario of the change `bootstrap-claude-gui`.
+Result of each spec scenario of the changes `bootstrap-claude-gui` and `extend-acp-client`.
 
 Nothing has been checked on Windows yet, so every Windows result is pending:
 see https://github.com/GenLoya/claude-ui-acp/issues/1.
 The Linux column says how the scenario was checked there:
 
-- **real**: with real Claude Code turns, in an ignored test (`works_with_real_claude`
+- **real**: with real Claude Code turns, in an ignored test (in `ui/workspace/tests.rs`
   or `tests/acp_adapter.rs`)
 - **test**: by an automated test without Claude
 - **screen**: seen in the running app
@@ -38,6 +38,25 @@ The Linux column says how the scenario was checked there:
 | Switch model | real | pending | Through the adapter. The menu is only tested with a fake session. |
 | Turn completes | real | pending |  |
 | Reopen after restart | real | pending | The window is rebuilt in the same process. |
+| Pick a command | test, screen | pending | With a simulated adapter. |
+| Command with input | test | pending |  |
+| Slash inside a message | test | pending |  |
+| Paste an image | test | pending | A real session described an image that was added as a file. |
+| Image without text | test | pending |  |
+| Image during a turn | test | pending |  |
+| Drop another file | test | pending | The test adds the files without the drop itself. |
+| Image not accepted | test | pending |  |
+| History with images | test, screen | pending | With a simulated adapter. |
+| Command runs | test | pending | The adapter's messages were recorded from a real command. The first output came after about 4 s. |
+| Command fails | test | pending | From a real recording. |
+| Background command | test | pending | From a real recording, in which the adapter sent no later output. |
+| Markup in the output | test | pending |  |
+| After a turn | real, test | pending |  |
+| Nearly full | test, screen | pending | With a simulated adapter. |
+| Automatic compaction | test | pending | Recorded from a real `/compact`, not from an automatic one. |
+| Compaction fails | test | pending |  |
+| MCP server unavailable | test, screen | pending | With a simulated adapter. |
+| Dismiss | test | pending |  |
 
 ## projects
 
@@ -138,3 +157,32 @@ The Linux column says how the scenario was checked there:
 | Conflict | real | pending |  |
 | Find in file | test | pending | The search box opens and takes the query. The highlighted matches were not seen. |
 | No language server | screen | pending | The app had no child processes with `.ts`, `.py` and `.rs` files open. |
+
+## agent-questions
+
+| Scenario | Linux | Windows | Notes |
+|---|---|---|---|
+| Claude asks a question | real | pending |  |
+| Several forms | test | pending |  |
+| Several choices | test | pending |  |
+| Required field | test | pending |  |
+| Unknown field | test | pending |  |
+| Send the answers | real | pending |  |
+| Skip | test | pending |  |
+| Turn stopped | test | pending |  |
+
+## session-management
+
+| Scenario | Linux | Windows | Notes |
+|---|---|---|---|
+| Rename a past session | real | pending |  |
+| Rename an open session | test | pending |  |
+| Empty title | test | pending |  |
+| Delete an open session | real | pending |  |
+| Deletion fails | test | pending |  |
+| Current chat of a bot | test | pending |  |
+| Fork | real | pending |  |
+| Fork a bot's chat | test | pending |  |
+| Working session | test | pending |  |
+| Adapter crash | real | pending |  |
+| The session is gone | test | pending |  |
