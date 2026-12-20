@@ -3,12 +3,15 @@
 //!
 //! It saves no app state.
 
+use std::rc::Rc;
+
 use claude_ui::{
-    adapters::acp::adapter_command,
-    session::Session,
-    ui::workspace::{self, Workspace},
+    adapters::{acp::Start, notifier::DesktopNotifier},
+    claude::{AcpClaude, Claude as _},
+    ui::workspace::{self, Services, Workspace},
 };
 use domain::state::{AppState, Owner};
+use futures::channel::mpsc::unbounded;
 use gpui::{AppContext as _, WindowOptions};
 use gpui_component::{Root, Theme, ThemeMode};
 
@@ -20,27 +23,40 @@ fn main() {
     };
     let folder = std::path::absolute(folder).expect("the folder has a full path");
 
-    gpui_platform::application().with_assets(gpui_kit_assets::Assets).run(move |cx| {
-        gpui_component::init(cx);
-        Theme::change(ThemeMode::Dark, None, cx);
-        workspace::bind_keys(cx);
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
+    gpui_platform::application()
+        .with_assets(gpui_kit_assets::Assets)
+        .run(move |cx| {
+            gpui_component::init(cx);
+            Theme::change(ThemeMode::Dark, None, cx);
+            workspace::bind_keys(cx);
+            cx.on_window_closed(|cx, _| cx.quit()).detach();
 
-        let adapter = adapter_command(None, std::env::var_os("PATH").as_deref());
-        let session = cx.new(|cx| Session::open(adapter, folder.clone(), cx));
-        session.read(cx).prompt(prompt);
+            let start = Start::New {
+                role: None,
+                model: None,
+            };
+            let session = AcpClaude.open(None, folder.clone(), start, cx);
+            session.read(cx).prompt(prompt);
 
-        let window = cx.open_window(WindowOptions::default(), |window, cx| {
-            let workspace = cx.new(|cx| {
-                let mut workspace = Workspace::new(AppState::default(), None, None, window, cx);
-                workspace.add_session(Owner::Project(folder), session, window, cx);
-                workspace
+            let (clicks, _) = unbounded();
+            let window = cx.open_window(WindowOptions::default(), |window, cx| {
+                let workspace = cx.new(|cx| {
+                    let services = Services {
+                        claude: Rc::new(AcpClaude),
+                        notifier: Rc::new(DesktopNotifier { clicks }),
+                        state_path: None,
+                        home: None,
+                    };
+                    let mut workspace =
+                        Workspace::new(AppState::default(), services, None, window, cx);
+                    workspace.add_session(Owner::Project(folder), session, window, cx);
+                    workspace
+                });
+                cx.new(|cx| Root::new(workspace, window, cx))
             });
-            cx.new(|cx| Root::new(workspace, window, cx))
+            cx.spawn(async move |_| {
+                window.await.expect("open the window");
+            })
+            .detach();
         });
-        cx.spawn(async move |_| {
-            window.await.expect("open the window");
-        })
-        .detach();
-    });
 }

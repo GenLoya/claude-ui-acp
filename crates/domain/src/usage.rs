@@ -30,7 +30,13 @@ impl UsageWindow {
     pub fn at(&self, now: DateTime<Utc>) -> Self {
         if self.resets_at.is_some_and(|reset| reset <= now) {
             let Self { id, label, .. } = self.clone();
-            return Self { id, label, used_percent: None, resets_at: None, level: UsageLevel::Normal };
+            return Self {
+                id,
+                label,
+                used_percent: None,
+                resets_at: None,
+                level: UsageLevel::Normal,
+            };
         }
         let level = match (self.level, self.used_percent) {
             (UsageLevel::Exhausted, _) => UsageLevel::Exhausted,
@@ -38,7 +44,10 @@ impl UsageWindow {
             (_, Some(percent)) if percent >= WARNING_PERCENT => UsageLevel::Warning,
             (level, _) => level,
         };
-        Self { level, ..self.clone() }
+        Self {
+            level,
+            ..self.clone()
+        }
     }
 
     pub fn short_label(&self) -> &str {
@@ -95,16 +104,25 @@ mod tests {
             level: UsageLevel::Normal,
         };
         let before = window.at(time("2026-12-19T11:59:00Z"));
-        assert_eq!((before.used_percent, before.level), (Some(85.0), UsageLevel::Warning));
+        assert_eq!(
+            (before.used_percent, before.level),
+            (Some(85.0), UsageLevel::Warning)
+        );
         let after = window.at(time("2026-12-19T12:00:00Z"));
         assert_eq!((after.used_percent, after.resets_at), (None, None));
         assert_eq!(after.level, UsageLevel::Normal);
 
         let now = time("2026-12-19T11:00:00Z");
-        let full = UsageWindow { used_percent: Some(100.0), ..window.clone() };
+        let full = UsageWindow {
+            used_percent: Some(100.0),
+            ..window.clone()
+        };
         assert_eq!(full.at(now).level, UsageLevel::Exhausted);
         // The adapter's own level is never lowered.
-        let rejected = UsageWindow { level: UsageLevel::Exhausted, ..window };
+        let rejected = UsageWindow {
+            level: UsageLevel::Exhausted,
+            ..window
+        };
         assert_eq!(rejected.at(now).level, UsageLevel::Exhausted);
     }
 }

@@ -21,7 +21,12 @@ impl Watched {
         match &event {
             Event::Chat(update) => {
                 self.chat.apply(update.clone());
-                assert_ne!(self.chat.state(), SessionState::Failed, "{:?}", self.chat.entries());
+                assert_ne!(
+                    self.chat.state(),
+                    SessionState::Failed,
+                    "{:?}",
+                    self.chat.entries()
+                );
             }
             Event::Options(options) => self.options = options.clone(),
             Event::LoginRequired | Event::Notice(_) | Event::Failed(_) => panic!("{event:?}"),
@@ -53,58 +58,88 @@ fn switches_the_model_asks_permission_steers_and_stops() {
     let (commands, events, session) = open_session(
         adapter,
         folder.path().into(),
-        Start::New { role: None, model: None },
+        Start::New {
+            role: None,
+            model: None,
+        },
     );
     let send = move |command| commands.unbounded_send(command).unwrap();
 
     let drive = async {
-        let mut session = Watched { events, chat: Chat::default(), options: Vec::new() };
+        let mut session = Watched {
+            events,
+            chat: Chat::default(),
+            options: Vec::new(),
+        };
 
         for (kind, value) in [(OptionKind::Model, "haiku"), (OptionKind::Mode, "default")] {
             while session.current(kind).is_none() {
                 session.next().await;
             }
-            let option = session.options.iter().find(|option| option.kind == kind).unwrap();
-            send(Command::SetOption { option: option.id.clone(), value: value.into() });
+            let option = session
+                .options
+                .iter()
+                .find(|option| option.kind == kind)
+                .unwrap();
+            send(Command::SetOption {
+                option: option.id.clone(),
+                value: value.into(),
+            });
             while session.current(kind) != Some(value) {
                 session.next().await;
             }
         }
 
-        send(Command::Prompt("Use the Bash tool to run exactly: sleep 3 && touch made.txt".into()));
+        send(Command::Prompt(
+            "Use the Bash tool to run exactly: sleep 3 && touch made.txt".into(),
+        ));
         let mut steered = false;
         while session.chat.state() != SessionState::Done {
             match session.next().await {
                 Event::Chat(Update::PermissionRequested { id, options, .. }) => {
                     assert!(!made.exists());
                     let option = options.iter().find(|option| option.allows).unwrap();
-                    send(Command::Answer { id, option: option.id.clone() });
+                    send(Command::Answer {
+                        id,
+                        option: option.id.clone(),
+                    });
                 }
                 // The command runs now, so this message joins its turn.
                 Event::Chat(Update::PermissionAnswered { .. }) if !steered => {
                     steered = true;
-                    send(Command::Prompt("Also end your reply with the word PINEAPPLE.".into()));
+                    send(Command::Prompt(
+                        "Also end your reply with the word PINEAPPLE.".into(),
+                    ));
                 }
                 _ => {}
             }
         }
         assert!(made.exists());
         assert!(session.chat.queued().is_empty());
-        let messages = session.chat.entries().iter().filter(|e| matches!(e, Entry::User(_)));
+        let messages = session
+            .chat
+            .entries()
+            .iter()
+            .filter(|e| matches!(e, Entry::User(_)));
         assert_eq!(messages.count(), 2);
         let answered = session.chat.entries().iter().any(
             |entry| matches!(entry, Entry::Agent(message) if message.text.contains("PINEAPPLE")),
         );
         assert!(answered, "{:?}", session.chat.entries());
 
-        send(Command::Prompt("Without tools, count from 1 to 400, one number per line.".into()));
+        send(Command::Prompt(
+            "Without tools, count from 1 to 400, one number per line.".into(),
+        ));
         let mut stopped = false;
         while session.chat.entries().last() != Some(&Entry::Cancelled) {
             if matches!(session.next().await, Event::Chat(Update::AgentChunk(_))) && !stopped {
                 stopped = true;
                 send(Command::Cancel);
             }
-            assert!(!stopped || session.chat.state() != SessionState::Done, "it ended by itself");
+            assert!(
+                !stopped || session.chat.state() != SessionState::Done,
+                "it ended by itself"
+            );
         }
         assert_eq!(session.chat.state(), SessionState::Idle);
         // Dropping the command sender ends the session.

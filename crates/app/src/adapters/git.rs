@@ -52,8 +52,13 @@ fn git(folder: &Path) -> Command {
     let mut command = Command::new("git");
     command.arg("-C").arg(folder).arg("--literal-pathspecs");
     // Reading the status must not write the index, which the app watches.
-    command.env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0");
-    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0");
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
@@ -68,12 +73,16 @@ fn run(command: &mut Command, input: Option<&str>) -> Result<Vec<u8>, String> {
     if input.is_some() {
         command.stdin(Stdio::piped());
     }
-    let mut child = command.spawn().map_err(|error| format!("cannot run git: {error}"))?;
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("cannot run git: {error}"))?;
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
         // When git ends without reading, its own error is the one to show.
         let _ = stdin.write_all(input.as_bytes());
     }
-    let output = child.wait_with_output().map_err(|error| format!("cannot run git: {error}"))?;
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("cannot run git: {error}"))?;
     if output.status.success() {
         return Ok(output.stdout);
     }
@@ -94,13 +103,24 @@ pub fn status(folder: &Path) -> Result<Option<Status>, String> {
         Err(error) => return Err(error),
     };
     let output = run(
-        git(&root).args(["status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z"]),
+        git(&root).args([
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "--untracked-files=all",
+            "-z",
+        ]),
         None,
     )?;
     let mut status = parse_status(root, &output);
     let counts = |arguments: &[&str]| {
-        run(git(&status.root).args(["diff", "--numstat", "-z", "-M"]).args(arguments), None)
-            .map(|output| parse_numstat(&output))
+        run(
+            git(&status.root)
+                .args(["diff", "--numstat", "-z", "-M"])
+                .args(arguments),
+            None,
+        )
+        .map(|output| parse_numstat(&output))
     };
     let (working, staged) = (counts(&[])?, counts(&["--cached"])?);
     for (changes, counts) in [(&mut status.working, working), (&mut status.staged, staged)] {
@@ -126,7 +146,12 @@ fn count_lines(path: &Path) -> Option<usize> {
 
 fn parse_status(root: PathBuf, output: &[u8]) -> Status {
     let output = String::from_utf8_lossy(output);
-    let mut status = Status { root, head: String::new(), working: Vec::new(), staged: Vec::new() };
+    let mut status = Status {
+        root,
+        head: String::new(),
+        working: Vec::new(),
+        staged: Vec::new(),
+    };
     let mut commit = "";
     let mut records = output.split('\0');
     while let Some(record) = records.next() {
@@ -137,7 +162,9 @@ fn parse_status(root: PathBuf, output: &[u8]) -> Status {
             added: None,
             removed: None,
         };
-        let Some((tag, rest)) = record.split_once(' ') else { continue };
+        let Some((tag, rest)) = record.split_once(' ') else {
+            continue;
+        };
         match tag {
             "#" => {
                 if let Some(oid) = rest.strip_prefix("branch.oid ") {
@@ -149,15 +176,22 @@ fn parse_status(root: PathBuf, output: &[u8]) -> Status {
                     };
                 }
             }
-            "?" => status.working.push(change(rest, None, ChangeKind::Untracked)),
+            "?" => status
+                .working
+                .push(change(rest, None, ChangeKind::Untracked)),
             "u" => {
                 if let Some(path) = rest.splitn(10, ' ').nth(9) {
-                    status.working.push(change(path, None, ChangeKind::Conflicted));
+                    status
+                        .working
+                        .push(change(path, None, ChangeKind::Conflicted));
                 }
             }
             "1" | "2" => {
                 let renamed = tag == "2";
-                let path = rest.splitn(if renamed { 9 } else { 8 }, ' ').last().unwrap_or_default();
+                let path = rest
+                    .splitn(if renamed { 9 } else { 8 }, ' ')
+                    .last()
+                    .unwrap_or_default();
                 let old_path = if renamed { records.next() } else { None };
                 let mut letters = rest.chars();
                 for changes in [&mut status.staged, &mut status.working] {
@@ -186,12 +220,17 @@ fn parse_numstat(output: &[u8]) -> HashMap<PathBuf, Counts> {
     let mut records = output.split('\0');
     while let Some(record) = records.next() {
         let mut fields = record.splitn(3, '\t');
-        let (Some(added), Some(removed), Some(path)) = (fields.next(), fields.next(), fields.next())
+        let (Some(added), Some(removed), Some(path)) =
+            (fields.next(), fields.next(), fields.next())
         else {
             continue;
         };
         // The old and new paths of a renamed file follow on their own.
-        let path = if path.is_empty() { records.nth(1).unwrap_or_default() } else { path };
+        let path = if path.is_empty() {
+            records.nth(1).unwrap_or_default()
+        } else {
+            path
+        };
         // Binary files have `-` instead of counts.
         counts.insert(path.into(), (added.parse().ok(), removed.parse().ok()));
     }
@@ -210,10 +249,7 @@ fn with_paths<'a>(
     run(git(root).args(arguments).arg("--").args(paths), None).map(drop)
 }
 
-pub fn stage<'a>(
-    root: &Path,
-    changes: impl IntoIterator<Item = &'a Change>,
-) -> Result<(), String> {
+pub fn stage<'a>(root: &Path, changes: impl IntoIterator<Item = &'a Change>) -> Result<(), String> {
     with_paths(root, &["add", "--all"], changes)
 }
 
@@ -234,13 +270,23 @@ pub fn discard(root: &Path, change: &Change) -> Result<(), String> {
 }
 
 pub fn commit(root: &Path, message: &str) -> Result<(), String> {
-    run(git(root).args(["commit", "--quiet", "--file", "-"]), Some(message)).map(drop)
+    run(
+        git(root).args(["commit", "--quiet", "--file", "-"]),
+        Some(message),
+    )
+    .map(drop)
 }
 
 /// The patch of one file: staged, or in the working tree against the index.
 pub fn diff(folder: &Path, path: &Path, staged: bool) -> Result<String, String> {
-    let Some(status) = status(folder)? else { return Err("This is not a Git repository".into()) };
-    let changes = if staged { &status.staged } else { &status.working };
+    let Some(status) = status(folder)? else {
+        return Err("This is not a Git repository".into());
+    };
+    let changes = if staged {
+        &status.staged
+    } else {
+        &status.working
+    };
     let Some(change) = changes.iter().find(|change| change.path == path) else {
         return Ok(String::new());
     };
@@ -250,7 +296,9 @@ pub fn diff(folder: &Path, path: &Path, staged: bool) -> Result<String, String> 
     let patch = if change.kind == ChangeKind::Untracked {
         command.args(["--no-index", "--", "/dev/null"]).arg(path);
         // Like `diff`, it ends with 1 when the files differ.
-        let output = command.output().map_err(|error| format!("cannot run git: {error}"))?;
+        let output = command
+            .output()
+            .map_err(|error| format!("cannot run git: {error}"))?;
         if output.status.code().is_none_or(|code| code > 1) {
             return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
         }
@@ -327,7 +375,11 @@ mod tests {
     fn lists_changes_of_every_kind() {
         let repo = Repo::new();
         let long = "1\n2\n3\n4\n5\n6\n7\n8\n";
-        for (path, text) in [("a b.txt", "1\n2\n"), ("gone.txt", "x\n"), ("old.txt", long)] {
+        for (path, text) in [
+            ("a b.txt", "1\n2\n"),
+            ("gone.txt", "x\n"),
+            ("old.txt", long),
+        ] {
             repo.write(path, text);
         }
         repo.write("image.bin", "\0\0");
@@ -354,11 +406,20 @@ mod tests {
         );
         assert_eq!(
             rows(&status.staged),
-            [("new.txt", Renamed, Some(0), Some(0)), ("staged.txt", Added, Some(1), Some(0))]
+            [
+                ("new.txt", Renamed, Some(0), Some(0)),
+                ("staged.txt", Added, Some(1), Some(0))
+            ]
         );
-        assert_eq!(status.staged[0].old_path.as_deref(), Some(Path::new("old.txt")));
+        assert_eq!(
+            status.staged[0].old_path.as_deref(),
+            Some(Path::new("old.txt"))
+        );
         // From a folder inside the repository, it is the same.
-        assert_eq!(super::status(&repo.path().join("dir")).unwrap().unwrap(), status);
+        assert_eq!(
+            super::status(&repo.path().join("dir")).unwrap().unwrap(),
+            status
+        );
     }
 
     #[test]
@@ -368,7 +429,10 @@ mod tests {
         // Before the first commit too.
         stage(repo.path(), &repo.status().working).unwrap();
         unstage(repo.path(), &repo.status().staged).unwrap();
-        assert_eq!(rows(&repo.status().working), [("first.txt", Untracked, Some(1), Some(0))]);
+        assert_eq!(
+            rows(&repo.status().working),
+            [("first.txt", Untracked, Some(1), Some(0))]
+        );
         repo.write("gone.txt", "x\n");
         repo.commit_all();
 
@@ -376,22 +440,36 @@ mod tests {
         repo.write("*.txt", "a file whose name is a pattern\n");
         fs::remove_file(repo.path().join("gone.txt")).unwrap();
         let find = |status: &Status, name: &str| {
-            status.working.iter().find(|it| it.path == Path::new(name)).unwrap().clone()
+            status
+                .working
+                .iter()
+                .find(|it| it.path == Path::new(name))
+                .unwrap()
+                .clone()
         };
         stage(repo.path(), [&find(&repo.status(), "*.txt")]).unwrap();
-        assert_eq!(rows(&repo.status().staged), [("*.txt", Added, Some(1), Some(0))]);
+        assert_eq!(
+            rows(&repo.status().staged),
+            [("*.txt", Added, Some(1), Some(0))]
+        );
 
         stage(repo.path(), &repo.status().working).unwrap();
         assert!(repo.status().working.is_empty());
         assert_eq!(repo.status().staged.len(), 3);
         unstage(repo.path(), &repo.status().staged).unwrap();
-        assert_eq!((repo.status().staged.len(), repo.status().working.len()), (0, 3));
+        assert_eq!(
+            (repo.status().staged.len(), repo.status().working.len()),
+            (0, 3)
+        );
 
         for change in &repo.status().working {
             discard(repo.path(), change).unwrap();
         }
         assert!(repo.status().working.is_empty());
-        assert_eq!(fs::read_to_string(repo.path().join("first.txt")).unwrap(), "1\n");
+        assert_eq!(
+            fs::read_to_string(repo.path().join("first.txt")).unwrap(),
+            "1\n"
+        );
         assert!(repo.path().join("gone.txt").exists() && !repo.path().join("*.txt").exists());
     }
 
@@ -440,7 +518,10 @@ mod tests {
         fs::remove_file(hook).unwrap();
         commit(repo.path(), "title\n\nbody ñ").unwrap();
         assert!(repo.status().staged.is_empty());
-        assert_eq!(repo.git(&["log", "-1", "--format=%B"]).trim(), "title\n\nbody ñ");
+        assert_eq!(
+            repo.git(&["log", "-1", "--format=%B"]).trim(),
+            "title\n\nbody ñ"
+        );
     }
 
     #[test]

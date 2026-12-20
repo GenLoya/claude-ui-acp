@@ -1,3 +1,13 @@
+mod agents_panel;
+mod bot_form;
 pub mod chat;
+mod dialogs;
+mod diff_tab;
+mod file_tab;
+mod file_tree;
+mod git_panel;
 mod input_bar;
+mod quick_open;
+mod reminder_form;
+mod settings_form;
 pub mod workspace;

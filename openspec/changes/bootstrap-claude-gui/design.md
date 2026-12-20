@@ -63,16 +63,16 @@ Each session is a GPUI `Entity<Session>` that holds an ordered list of entries (
 - *Alternative:* `git2` or Zed's `git` crate. Rejected: hooks and credential behavior differ from the CLI, and the CLI is already required.
 
 ### 7. Files: `ignore` + `notify`
-The tree reads one directory at a time with `ignore::WalkBuilder` (max depth 1, gitignore-aware). A single `notify` recommended watcher per active project root feeds tree updates, Git refresh and editor reload-or-conflict detection. Quick open walks non-ignored files once per project, refreshes the index on watch events, and matches with `nucleo-matcher`. Size limit for opening a file: 5 MB. A NUL byte in the first 8 KB marks a file as binary.
+The tree reads one directory at a time with `ignore::WalkBuilder` (max depth 1, gitignore-aware). One recursive `notify` watcher on the active project feeds tree updates and Git refresh. Each file tab watches its own file's folder, so that files of other projects also reload or show a conflict. Quick open walks the non-ignored files each time it opens, and matches with `nucleo-matcher`. Size limit for opening a file: 5 MB. A NUL byte in the first 8 KB marks a file as binary.
 
 ### 8. Notifications
 On Windows, `tauri-winrt-notification` shows the toasts, and its activation callback sends a message back to the GPUI main thread to focus the window and open the target chat. On Linux, `notify-rust` shows the toast and reports clicks through its default action. On macOS it shows the toast without click routing (unverified). The `Notifier` port takes `{title, body, target}` and decides nothing itself. The suppression rules (focused chat, mute, per-kind toggles) live in the domain.
 
 ### 9. Scheduled reminders
-`domain::reminder::next_fire(schedule, after: DateTime<Local>)` computes fire times with `chrono`. The app keeps a single GPUI timer set to the earliest next fire. On launch, overdue reminders raise one "missed" notification each and are re-armed, as the notifications spec requires.
+`domain::reminder::next_fire(schedule, after: DateTime<Local>)` computes fire times with `chrono`. The app keeps a single GPUI timer set to the earliest next fire, or to one minute if that is sooner, which also moves the reset countdowns. On launch, overdue reminders raise one "missed" notification each and are re-armed, as the notifications spec requires.
 
 ### 10. Subagent definitions
-Definition files are parsed and written in `domain::subagent` as YAML frontmatter (`name`, `description`, `tools`, `model`) plus a Markdown body, via `serde_yaml`. Fields we don't model are kept on write. The fs watcher covers `~/.claude/agents` and the active project's `.claude/agents`.
+Definition files are parsed and written in `domain::subagent` as YAML frontmatter (`name`, `description`, `tools`, `model`) plus a Markdown body, via `serde_yaml`. Fields we don't model are kept on write. The Agents tab of the right panel lists them. Its own watchers cover `~/.claude/agents` and the active project's `.claude/agents`.
 
 ### 11. UI kit and look
 We use `gpui-component` widgets and its dark theme. The layout follows the Krill screenshot: sidebar about 300 px, right panel about 380 px, both resizable. Status bar items: the usage meters on the left; the running-session count and needs-you count on the right.

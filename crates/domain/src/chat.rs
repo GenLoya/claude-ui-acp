@@ -96,7 +96,11 @@ impl ToolStatus {
 pub enum ToolContent {
     Text(String),
     /// `old` is `None` for a new file.
-    Diff { path: PathBuf, old: Option<String>, new: String },
+    Diff {
+        path: PathBuf,
+        old: Option<String>,
+        new: String,
+    },
 }
 
 /// New values for a tool call. `None` keeps the current value.
@@ -154,10 +158,18 @@ pub enum Update {
     /// The app sent a prompt, which starts a turn.
     PromptSent(String),
     /// The user sent a message during a turn.
-    Queued { id: String, text: String },
+    Queued {
+        id: String,
+        text: String,
+    },
     /// The agent took the queued message, in this turn or in a new one.
-    QueuedAccepted { id: String },
-    QueuedRefused { id: String, reason: String },
+    QueuedAccepted {
+        id: String,
+    },
+    QueuedRefused {
+        id: String,
+        reason: String,
+    },
     /// A part of a user message, when a past session is loaded.
     UserChunk(Message),
     AgentChunk(Message),
@@ -166,8 +178,15 @@ pub enum Update {
     Tool(ToolUpdate),
     /// Replaces the plan of the turn.
     Plan(Vec<PlanStep>),
-    PermissionRequested { id: String, tool: ToolUpdate, options: Vec<PermissionOption> },
-    PermissionAnswered { id: String, option: String },
+    PermissionRequested {
+        id: String,
+        tool: ToolUpdate,
+        options: Vec<PermissionOption>,
+    },
+    PermissionAnswered {
+        id: String,
+        option: String,
+    },
     TurnEnded(TurnEnd),
 }
 
@@ -199,14 +218,45 @@ impl Chat {
         })
     }
 
+    /// The tool call that launched the subagent which made the call at `index`.
+    pub fn parent(&self, index: usize) -> Option<usize> {
+        let Some(Entry::Tool(tool)) = self.entries.get(index) else {
+            return None;
+        };
+        let parent = tool.parent.as_deref()?;
+        self.entries
+            .iter()
+            .position(|entry| matches!(entry, Entry::Tool(tool) if tool.id == parent))
+    }
+
+    /// The calls that the subagent launched by the call `id` made.
+    pub fn children<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a ToolCall> {
+        self.entries.iter().filter_map(move |entry| match entry {
+            Entry::Tool(tool) if tool.parent.as_deref() == Some(id) => Some(tool),
+            _ => None,
+        })
+    }
+
+    pub fn running_subagents(&self) -> usize {
+        let running = |entry: &&Entry| matches!(entry, Entry::Tool(tool) if tool.subagent.is_some() && !tool.status.is_finished());
+        self.entries.iter().filter(running).count()
+    }
+
+    /// The last thing that Claude said.
+    pub fn last_agent_text(&self) -> Option<&str> {
+        self.entries.iter().rev().find_map(|entry| match entry {
+            Entry::Agent(message) => Some(message.text.trim()).filter(|text| !text.is_empty()),
+            _ => None,
+        })
+    }
+
     /// Returns the entries that may have changed, including new ones at the end.
     pub fn apply(&mut self, update: Update) -> Range<usize> {
         let first = match &update {
-            Update::Tool(tool) | Update::PermissionRequested { tool, .. } => {
-                self.entries.iter().position(
-                    |entry| matches!(entry, Entry::Tool(known) if known.id == tool.id),
-                )
-            }
+            Update::Tool(tool) | Update::PermissionRequested { tool, .. } => self
+                .entries
+                .iter()
+                .position(|entry| matches!(entry, Entry::Tool(known) if known.id == tool.id)),
             Update::Plan(_) => self.plan_index(),
             Update::PermissionAnswered { id, .. } => self.entries.iter().position(
                 |entry| matches!(entry, Entry::Permission(permission) if permission.id == *id),
@@ -235,7 +285,9 @@ impl Chat {
             }
             Update::QueuedRefused { id, reason } => {
                 self.unqueue(&id);
-                self.entries.push(Entry::Error(format!("The message was not delivered: {reason}")));
+                self.entries.push(Entry::Error(format!(
+                    "The message was not delivered: {reason}"
+                )));
             }
             Update::UserChunk(chunk) => match self.entries.last_mut() {
                 Some(Entry::User(message)) if message.continues_with(&chunk) => {
@@ -261,7 +313,12 @@ impl Chat {
                 let tool_id = tool.id.clone();
                 self.update_tool(tool);
                 let answer = Answer::Waiting;
-                self.entries.push(Entry::Permission(Permission { id, tool_id, options, answer }));
+                self.entries.push(Entry::Permission(Permission {
+                    id,
+                    tool_id,
+                    options,
+                    answer,
+                }));
                 self.state = SessionState::NeedsYou;
             }
             Update::PermissionAnswered { id, option } => self.answer(&id, option),
@@ -310,9 +367,14 @@ impl Chat {
 
     /// The plan of the current turn.
     fn plan_index(&self) -> Option<usize> {
-        let turn = self.entries.iter().rposition(|entry| matches!(entry, Entry::User(_)));
+        let turn = self
+            .entries
+            .iter()
+            .rposition(|entry| matches!(entry, Entry::User(_)));
         let turn = turn.unwrap_or(0);
-        let plan = self.entries[turn..].iter().position(|entry| matches!(entry, Entry::Plan(_)));
+        let plan = self.entries[turn..]
+            .iter()
+            .position(|entry| matches!(entry, Entry::Plan(_)));
         plan.map(|index| turn + index)
     }
 
@@ -376,7 +438,16 @@ impl Message {
 
 impl ToolCall {
     fn update(&mut self, update: ToolUpdate) {
-        let ToolUpdate { id: _, title, kind, status, content, locations, subagent, parent } = update;
+        let ToolUpdate {
+            id: _,
+            title,
+            kind,
+            status,
+            content,
+            locations,
+            subagent,
+            parent,
+        } = update;
         if let Some(title) = title {
             self.title = title;
         }
@@ -408,11 +479,18 @@ mod tests {
     use super::*;
 
     fn message(id: &str, text: &str) -> Message {
-        Message { id: Some(id.into()), text: text.into() }
+        Message {
+            id: Some(id.into()),
+            text: text.into(),
+        }
     }
 
     fn tool(id: &str, status: ToolStatus) -> ToolUpdate {
-        ToolUpdate { id: id.into(), status: Some(status), ..ToolUpdate::default() }
+        ToolUpdate {
+            id: id.into(),
+            status: Some(status),
+            ..ToolUpdate::default()
+        }
     }
 
     fn request(id: &str, tool_id: &str) -> Update {
@@ -423,7 +501,11 @@ mod tests {
                 kind: Some(ToolKind::Execute),
                 ..tool(tool_id, ToolStatus::Pending)
             },
-            options: vec![PermissionOption { id: "allow".into(), name: "Allow".into(), allows: true }],
+            options: vec![PermissionOption {
+                id: "allow".into(),
+                name: "Allow".into(),
+                allows: true,
+            }],
         }
     }
 
@@ -433,7 +515,10 @@ mod tests {
             let before = chat.clone();
             let changed = chat.apply(update);
             // Nothing outside the returned range changed.
-            assert_eq!(before.entries[..changed.start], chat.entries[..changed.start]);
+            assert_eq!(
+                before.entries[..changed.start],
+                chat.entries[..changed.start]
+            );
             assert_eq!(changed.end, chat.entries.len());
         }
         chat
@@ -477,7 +562,10 @@ mod tests {
         assert_eq!(
             chat.entries(),
             [
-                Entry::User(Message { id: None, text: "say hi".into() }),
+                Entry::User(Message {
+                    id: None,
+                    text: "say hi".into()
+                }),
                 Entry::Agent(message("message-1", "Hi! What can I help you with today?")),
             ]
         );
@@ -489,7 +577,10 @@ mod tests {
             Update::UserChunk(message("u", "fix ")),
             Update::UserChunk(message("u", "it")),
             Update::ThoughtChunk(message("a", "hm")),
-            Update::ThoughtChunk(Message { id: None, text: "m".into() }),
+            Update::ThoughtChunk(Message {
+                id: None,
+                text: "m".into(),
+            }),
             Update::AgentChunk(message("a", "one")),
             Update::AgentChunk(message("b", "two")),
             Update::Tool(tool("t", ToolStatus::Running)),
@@ -547,7 +638,12 @@ mod tests {
 
     #[test]
     fn a_plan_is_replaced_within_its_turn() {
-        let plan = |status| vec![PlanStep { text: "Build".into(), status }];
+        let plan = |status| {
+            vec![PlanStep {
+                text: "Build".into(),
+                status,
+            }]
+        };
         let chat = chat([
             Update::PromptSent("one".into()),
             Update::Plan(plan(PlanStatus::Pending)),
@@ -578,7 +674,10 @@ mod tests {
         assert_eq!(chat.state(), SessionState::NeedsYou);
         assert_eq!(chat.tool("t1").unwrap().title, "cargo test");
 
-        let answer = |id: &str| Update::PermissionAnswered { id: id.into(), option: "allow".into() };
+        let answer = |id: &str| Update::PermissionAnswered {
+            id: id.into(),
+            option: "allow".into(),
+        };
         chat.apply(answer("p1"));
         assert_eq!(chat.state(), SessionState::NeedsYou);
         chat.apply(answer("p2"));
@@ -603,7 +702,10 @@ mod tests {
         assert_eq!(chat.tool("open").unwrap().status, ToolStatus::Cancelled);
 
         // A late answer does not revive the turn.
-        chat.apply(Update::PermissionAnswered { id: "p".into(), option: "allow".into() });
+        chat.apply(Update::PermissionAnswered {
+            id: "p".into(),
+            option: "allow".into(),
+        });
         assert_eq!(chat.state(), SessionState::Idle);
         let Entry::Permission(permission) = &chat.entries()[3] else {
             panic!("{:?}", chat.entries());
@@ -618,7 +720,10 @@ mod tests {
             Update::TurnEnded(TurnEnd::Failed("limit reached".into())),
         ]);
         assert_eq!(chat.state(), SessionState::Failed);
-        assert_eq!(chat.entries().last(), Some(&Entry::Error("limit reached".into())));
+        assert_eq!(
+            chat.entries().last(),
+            Some(&Entry::Error("limit reached".into()))
+        );
 
         chat.apply(Update::PromptSent("again".into()));
         assert_eq!(chat.state(), SessionState::Working);
@@ -627,10 +732,18 @@ mod tests {
     #[test]
     fn a_queued_message_joins_the_chat_when_accepted() {
         let mut chat = Chat::default();
-        let user = |text: &str| Entry::User(Message { id: None, text: text.into() });
+        let user = |text: &str| {
+            Entry::User(Message {
+                id: None,
+                text: text.into(),
+            })
+        };
         chat.apply(Update::PromptSent("one".into()));
         for id in ["a", "b"] {
-            chat.apply(Update::Queued { id: id.into(), text: id.into() });
+            chat.apply(Update::Queued {
+                id: id.into(),
+                text: id.into(),
+            });
         }
         assert_eq!((chat.entries().len(), chat.queued().len()), (1, 2));
 
@@ -642,8 +755,14 @@ mod tests {
         chat.apply(Update::QueuedAccepted { id: "a".into() });
         assert_eq!(chat.state(), SessionState::Working);
 
-        chat.apply(Update::Queued { id: "c".into(), text: "c".into() });
-        chat.apply(Update::QueuedRefused { id: "c".into(), reason: "no".into() });
+        chat.apply(Update::Queued {
+            id: "c".into(),
+            text: "c".into(),
+        });
+        chat.apply(Update::QueuedRefused {
+            id: "c".into(),
+            reason: "no".into(),
+        });
         // A refused message stays readable.
         assert_eq!(chat.entries()[3], user("c"));
         assert!(matches!(&chat.entries()[4], Entry::Error(reason) if reason.ends_with("no")));

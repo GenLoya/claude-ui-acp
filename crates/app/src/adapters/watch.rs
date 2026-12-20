@@ -27,7 +27,11 @@ pub fn watch(
             Err(error) => eprintln!("cannot watch some files: {error}"),
         }
     })?;
-    let mode = if recursive { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive };
+    let mode = if recursive {
+        RecursiveMode::Recursive
+    } else {
+        RecursiveMode::NonRecursive
+    };
     watcher.watch(folder, mode)?;
     Ok((Watch { _watcher: watcher }, receiver))
 }

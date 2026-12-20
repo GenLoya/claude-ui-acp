@@ -6,7 +6,11 @@ use crate::state::{AppState, Owner, Project, Tab};
 
 impl Project {
     pub fn name(&self) -> String {
-        self.path.file_name().unwrap_or(self.path.as_os_str()).to_string_lossy().into_owned()
+        self.path
+            .file_name()
+            .unwrap_or(self.path.as_os_str())
+            .to_string_lossy()
+            .into_owned()
     }
 }
 
@@ -15,7 +19,10 @@ impl AppState {
     pub fn add_project(&mut self, path: &Path) -> bool {
         let is_new = !self.projects.iter().any(|project| project.path == path);
         if is_new {
-            self.projects.push(Project { path: path.to_owned(), muted: false });
+            self.projects.push(Project {
+                path: path.to_owned(),
+                muted: false,
+            });
         }
         is_new
     }
@@ -60,8 +67,14 @@ mod tests {
         for path in ["/a", "/b"] {
             state.add_project(Path::new(path));
             let owner = Owner::Project(path.into());
-            state.layout.open_tab(Tab::Chat { owner, session_id: path.into() });
-            state.layout.open_tab(Tab::File { project: path.into(), path: "/x".into() });
+            state.layout.open_tab(Tab::Chat {
+                owner,
+                session_id: path.into(),
+            });
+            state.layout.open_tab(Tab::File {
+                project: path.into(),
+                path: "/x".into(),
+            });
         }
         state.remove_project(Path::new("/a"));
         assert_eq!(state.projects.len(), 1);

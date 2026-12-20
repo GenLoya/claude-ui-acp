@@ -20,22 +20,28 @@ use agent_client_protocol::{
         ConnectionTo, Responder,
         schema::{
             CancelNotification, ClientCapabilities, ContentBlock, FileSystemCapabilities,
-            Implementation, InitializeRequest, InitializeResponse, ListSessionsRequest, LoadSessionRequest, NewSessionRequest,
-            PromptRequest, ReadTextFileRequest, ReadTextFileResponse, RequestPermissionOutcome,
-            RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
-            SessionId, SystemPrompt, SetSessionConfigOptionRequest, WriteTextFileRequest, WriteTextFileResponse,
+            Implementation, InitializeRequest, InitializeResponse, ListSessionsRequest,
+            LoadSessionRequest, NewSessionRequest, PromptRequest, ReadTextFileRequest,
+            ReadTextFileResponse, RequestPermissionOutcome, RequestPermissionRequest,
+            RequestPermissionResponse, SelectedPermissionOutcome, SessionId,
+            SetSessionConfigOptionRequest, SystemPrompt, WriteTextFileRequest,
+            WriteTextFileResponse,
         },
     },
 };
 use chrono::{DateTime, Utc};
-use domain::{chat::Update, options::{OptionKind, SessionOption}, usage::UsageWindow};
+use domain::{
+    chat::Update,
+    options::{OptionKind, SessionOption},
+    usage::UsageWindow,
+};
 use futures::{
     FutureExt as _, StreamExt as _,
     channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded},
 };
 use serde_json::json;
 
-pub use discovery::adapter_command;
+pub use discovery::{adapter_command, command_line};
 
 /// The oldest adapter whose extensions the translation was checked with.
 const MIN_ADAPTER: [u32; 3] = [0, 117, 0];
@@ -50,9 +56,15 @@ pub enum Command {
     /// Stops the running turn.
     Cancel,
     /// Answers the permission request `id`.
-    Answer { id: String, option: String },
+    Answer {
+        id: String,
+        option: String,
+    },
     /// Picks the choice `value` of a [`SessionOption`].
-    SetOption { option: String, value: String },
+    SetOption {
+        option: String,
+        value: String,
+    },
     RefreshUsage,
 }
 
@@ -65,7 +77,10 @@ pub enum Start {
         model: Option<String>,
     },
     /// Reopens a past session, whose chat arrives before [`Event::Opened`].
-    Resume { session_id: String, role: Option<String> },
+    Resume {
+        session_id: String,
+        role: Option<String>,
+    },
 }
 
 /// A session in Claude Code's own history.
@@ -78,7 +93,9 @@ pub struct PastSession {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    Opened { session_id: String },
+    Opened {
+        session_id: String,
+    },
     Title(String),
     Chat(Update),
     Usage(Vec<UsageWindow>),
@@ -120,10 +137,18 @@ pub fn open_session(
     adapter: AcpAgentConfig,
     cwd: PathBuf,
     start: Start,
-) -> (UnboundedSender<Command>, UnboundedReceiver<Event>, impl Future<Output = ()> + Send) {
+) -> (
+    UnboundedSender<Command>,
+    UnboundedReceiver<Event>,
+    impl Future<Output = ()> + Send,
+) {
     let (command_sender, commands) = unbounded();
     let (event_sender, events) = unbounded();
-    (command_sender, events, run(adapter, cwd, start, commands, Events(event_sender)))
+    (
+        command_sender,
+        events,
+        run(adapter, cwd, start, commands, Events(event_sender)),
+    )
 }
 
 /// Reads the past sessions of each folder, newest first, in an adapter process
@@ -262,11 +287,17 @@ fn failure(command: String, error: &Error, stderr: &Mutex<VecDeque<String>>) -> 
     let mut stderr = Vec::from(std::mem::take(&mut *stderr.lock().expect("stderr lock")));
     // A nonzero exit already has its stderr in the message.
     stderr.retain(|line| !message.contains(line.trim()));
-    Failure { command, message, stderr: stderr.join("\n") }
+    Failure {
+        command,
+        message,
+        stderr: stderr.join("\n"),
+    }
 }
 
 async fn initialize(cx: &ConnectionTo<Agent>) -> Result<(), Error> {
-    let files = FileSystemCapabilities::new().read_text_file(true).write_text_file(true);
+    let files = FileSystemCapabilities::new()
+        .read_text_file(true)
+        .write_text_file(true);
     let initialized = cx
         .send_request(
             InitializeRequest::new(ProtocolVersion::V1)
@@ -298,23 +329,40 @@ async fn serve(
         }
         Start::Resume { session_id, role } => {
             let session = SessionId::new(session_id);
-            let request =
-                LoadSessionRequest::new(session.clone(), cwd).system_prompt(prompt(role));
+            let request = LoadSessionRequest::new(session.clone(), cwd).system_prompt(prompt(role));
             let opened = cx.send_request(request).block_task().await?;
             (session, opened.config_options, None)
         }
     };
-    events.send(Event::Opened { session_id: session.to_string() });
+    events.send(Event::Opened {
+        session_id: session.to_string(),
+    });
     let options = options.map(translate::session_options).unwrap_or_default();
     if let Some(model) = model {
-        match options.iter().find(|option| option.kind == OptionKind::Model) {
+        match options
+            .iter()
+            .find(|option| option.kind == OptionKind::Model)
+        {
             Some(option) => set_option(&cx, &session, option.id.clone(), &model, &events)?,
-            None => events.send(Event::Notice("Claude Code offers no choice of model".into())),
+            None => events.send(Event::Notice(
+                "Claude Code offers no choice of model".into(),
+            )),
         }
     }
     events.send(Event::Options(options));
-    let turns = Turns { cx: cx.clone(), session, permissions, events, running: Arc::default() };
-    let Turns { session, permissions, events, .. } = &turns;
+    let turns = Turns {
+        cx: cx.clone(),
+        session,
+        permissions,
+        events,
+        running: Arc::default(),
+    };
+    let Turns {
+        session,
+        permissions,
+        events,
+        ..
+    } = &turns;
     refresh_usage(&cx, events)?;
 
     let mut queued = 0_u64;
@@ -368,10 +416,18 @@ struct Turns {
 impl Turns {
     fn start(&self, text: String) -> Result<(), Error> {
         self.running.fetch_add(1, Ordering::SeqCst);
-        let Self { permissions, events, running, .. } = self.clone();
+        let Self {
+            permissions,
+            events,
+            running,
+            ..
+        } = self.clone();
         // The callback runs in the order of the messages, so after the turn's last update.
         self.cx
-            .send_request(PromptRequest::new(self.session.clone(), vec![ContentBlock::from(text)]))
+            .send_request(PromptRequest::new(
+                self.session.clone(),
+                vec![ContentBlock::from(text)],
+            ))
             .on_receiving_result(async move |result| {
                 if running.fetch_sub(1, Ordering::SeqCst) > 1 {
                     // Another prompt already runs.
@@ -388,7 +444,10 @@ impl Turns {
 
     /// Gives the running turn a message, which the agent reads after its current step.
     fn steer(&self, id: String, text: String) -> Result<(), Error> {
-        self.events.chat(Update::Queued { id: id.clone(), text: text.clone() });
+        self.events.chat(Update::Queued {
+            id: id.clone(),
+            text: text.clone(),
+        });
         let request = UntypedMessage::new(
             "_session/steering",
             json!({
@@ -399,21 +458,23 @@ impl Turns {
             }),
         )?;
         let turns = self.clone();
-        self.cx.send_request(request).on_receiving_result(async move |result| {
-            match result {
-                Ok(result) => {
-                    turns.events.chat(Update::QueuedAccepted { id });
-                    if result["outcome"] == "promptRequired" {
-                        turns.start(text)?;
+        self.cx
+            .send_request(request)
+            .on_receiving_result(async move |result| {
+                match result {
+                    Ok(result) => {
+                        turns.events.chat(Update::QueuedAccepted { id });
+                        if result["outcome"] == "promptRequired" {
+                            turns.start(text)?;
+                        }
+                    }
+                    Err(error) => {
+                        let reason = error.to_string();
+                        turns.events.chat(Update::QueuedRefused { id, reason });
                     }
                 }
-                Err(error) => {
-                    let reason = error.to_string();
-                    turns.events.chat(Update::QueuedRefused { id, reason });
-                }
-            }
-            Ok(())
-        })
+                Ok(())
+            })
     }
 }
 
@@ -425,22 +486,24 @@ fn set_option(
     events: &Events,
 ) -> Result<(), Error> {
     let events = events.clone();
-    cx.send_request(SetSessionConfigOptionRequest::new(session.clone(), option, value))
-        .on_receiving_result(async move |result| {
-            events.send(match result {
-                Ok(response) => {
-                    Event::Options(translate::session_options(response.config_options))
-                }
-                Err(error) => Event::Notice(format!("The option was not changed: {error}")),
-            });
-            Ok(())
-        })
+    cx.send_request(SetSessionConfigOptionRequest::new(
+        session.clone(),
+        option,
+        value,
+    ))
+    .on_receiving_result(async move |result| {
+        events.send(match result {
+            Ok(response) => Event::Options(translate::session_options(response.config_options)),
+            Err(error) => Event::Notice(format!("The option was not changed: {error}")),
+        });
+        Ok(())
+    })
 }
 
 fn refresh_usage(cx: &ConnectionTo<Agent>, events: &Events) -> Result<(), Error> {
     let events = events.clone();
-    cx.send_request(UntypedMessage::new("quota/status", json!({}))?).on_receiving_result(
-        async move |result| {
+    cx.send_request(UntypedMessage::new("quota/status", json!({}))?)
+        .on_receiving_result(async move |result| {
             match result {
                 Ok(quota) => {
                     if let Some(windows) = translate::usage_windows(&quota) {
@@ -451,13 +514,17 @@ fn refresh_usage(cx: &ConnectionTo<Agent>, events: &Events) -> Result<(), Error>
                 Err(error) => eprintln!("cannot read the usage limits: {error}"),
             }
             Ok(())
-        },
-    )
+        })
 }
 
 fn check_version(initialized: &InitializeResponse) -> Result<(), Error> {
-    let Some(info) = &initialized.agent_info else { return Ok(()) };
-    let mut parts = info.version.split(['.', '-', '+']).map_while(|part| part.parse().ok());
+    let Some(info) = &initialized.agent_info else {
+        return Ok(());
+    };
+    let mut parts = info
+        .version
+        .split(['.', '-', '+'])
+        .map_while(|part| part.parse().ok());
     let version: [u32; 3] = std::array::from_fn(|_| parts.next().unwrap_or(0));
     if version >= MIN_ADAPTER {
         return Ok(());
@@ -490,20 +557,28 @@ impl Permissions {
 
     /// Returns whether the request was still waiting.
     fn answer(&self, id: &str, option: &str) -> Result<bool, Error> {
-        let responder = self.0.lock().expect("permissions lock").responders.remove(id);
-        let Some(responder) = responder else { return Ok(false) };
+        let responder = self
+            .0
+            .lock()
+            .expect("permissions lock")
+            .responders
+            .remove(id);
+        let Some(responder) = responder else {
+            return Ok(false);
+        };
         let option = SelectedPermissionOutcome::new(option.to_owned());
-        responder
-            .respond(RequestPermissionResponse::new(RequestPermissionOutcome::Selected(option)))?;
+        responder.respond(RequestPermissionResponse::new(
+            RequestPermissionOutcome::Selected(option),
+        ))?;
         Ok(true)
     }
 
     fn cancel_all(&self) -> Result<(), Error> {
-        let responders =
-            std::mem::take(&mut self.0.lock().expect("permissions lock").responders);
+        let responders = std::mem::take(&mut self.0.lock().expect("permissions lock").responders);
         for responder in responders.into_values() {
-            responder
-                .respond(RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled))?;
+            responder.respond(RequestPermissionResponse::new(
+                RequestPermissionOutcome::Cancelled,
+            ))?;
         }
         Ok(())
     }
@@ -517,7 +592,11 @@ fn read_text(path: &Path, line: Option<u32>, limit: Option<u32>) -> io::Result<S
     }
     let skipped = line.map_or(0, |line| line.saturating_sub(1) as usize);
     let taken = limit.map_or(usize::MAX, |limit| limit as usize);
-    Ok(text.split_inclusive('\n').skip(skipped).take(taken).collect())
+    Ok(text
+        .split_inclusive('\n')
+        .skip(skipped)
+        .take(taken)
+        .collect())
 }
 
 fn write_text(path: &Path, text: &str) -> io::Result<()> {
@@ -533,7 +612,14 @@ mod tests {
 
     /// All events of a session that gets no commands.
     fn events_of(adapter: AcpAgentConfig) -> Vec<Event> {
-        let (_commands, events, session) = open_session(adapter, "/".into(), Start::New { role: None, model: None });
+        let (_commands, events, session) = open_session(
+            adapter,
+            "/".into(),
+            Start::New {
+                role: None,
+                model: None,
+            },
+        );
         futures::executor::block_on(async { futures::join!(session, events.collect()).1 })
     }
 
@@ -593,19 +679,27 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_missing_login_is_reported_as_such() {
-        let refuse = r#"next; answer '"error":{"code":-32000,"message":"Authentication required"}'; next"#;
-        assert_eq!(events_of(fake_adapter("0.118.1", refuse)), [Event::LoginRequired]);
+        let refuse =
+            r#"next; answer '"error":{"code":-32000,"message":"Authentication required"}'; next"#;
+        assert_eq!(
+            events_of(fake_adapter("0.118.1", refuse)),
+            [Event::LoginRequired]
+        );
     }
 
     #[cfg(unix)]
     #[test]
     fn lists_the_sessions_of_each_folder() {
         let list = r#"next; answer '"result":{"sessions":[{"sessionId":"a","cwd":"/x","title":"T","updatedAt":"2026-12-19T10:00:00Z"},{"sessionId":"b","cwd":"/x"}]}'; next"#;
-        let lists =
-            futures::executor::block_on(list_sessions(fake_adapter("0.118.1", list), vec!["/x".into()]));
+        let lists = futures::executor::block_on(list_sessions(
+            fake_adapter("0.118.1", list),
+            vec!["/x".into()],
+        ));
         let lists = lists.unwrap();
         assert_eq!(lists[0].0, Path::new("/x"));
-        let [a, b] = &lists[0].1[..] else { panic!("{lists:?}") };
+        let [a, b] = &lists[0].1[..] else {
+            panic!("{lists:?}")
+        };
         assert_eq!((&*a.id, a.title.as_deref()), ("a", Some("T")));
         assert_eq!(a.updated_at, Some("2026-12-19T10:00:00Z".parse().unwrap()));
         assert_eq!((b.title.as_deref(), b.updated_at), (None, None));
@@ -618,9 +712,14 @@ mod tests {
     #[test]
     fn an_adapter_that_dies_after_opening_fails() {
         // The usage request shows that the client has read the answer.
-        let die = r#"next; answer '"result":{"sessionId":"s"}'; next; echo 'out of memory' >&2; exit 1"#;
+        let die =
+            r#"next; answer '"result":{"sessionId":"s"}'; next; echo 'out of memory' >&2; exit 1"#;
         let events = events_of(fake_adapter("0.118.1", die));
-        let [Event::Opened { session_id }, Event::Options(_), Event::Failed(failure)] = &events[..]
+        let [
+            Event::Opened { session_id },
+            Event::Options(_),
+            Event::Failed(failure),
+        ] = &events[..]
         else {
             panic!("{events:?}");
         };

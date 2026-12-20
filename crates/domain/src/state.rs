@@ -118,7 +118,12 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { adapter_path: None, notify_needs_you: true, notify_done: true, notify_failed: true }
+        Self {
+            adapter_path: None,
+            notify_needs_you: true,
+            notify_done: true,
+            notify_failed: true,
+        }
     }
 }
 
@@ -155,24 +160,43 @@ impl Default for Layout {
 pub enum RightTab {
     Git,
     Files,
+    Agents,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Tab {
-    Chat { owner: Owner, session_id: String },
-    File { project: PathBuf, path: PathBuf },
+    /// Until the first message, `session_id` is one from [`Layout::unstarted_id`].
+    Chat {
+        owner: Owner,
+        session_id: String,
+    },
+    File {
+        project: PathBuf,
+        path: PathBuf,
+    },
     /// The changes of one file in the working tree, or the staged ones.
-    Diff { project: PathBuf, path: PathBuf, staged: bool },
+    Diff {
+        project: PathBuf,
+        path: PathBuf,
+        staged: bool,
+    },
 }
+
+/// Claude Code's own ids are UUIDs.
+const UNSTARTED: &str = "new-";
 
 impl Layout {
     /// Activates `tab`, adding it at the end unless it is already open.
     pub fn open_tab(&mut self, tab: Tab) {
-        let index = self.tabs.iter().position(|open| *open == tab).unwrap_or_else(|| {
-            self.tabs.push(tab);
-            self.tabs.len() - 1
-        });
+        let index = self
+            .tabs
+            .iter()
+            .position(|open| *open == tab)
+            .unwrap_or_else(|| {
+                self.tabs.push(tab);
+                self.tabs.len() - 1
+            });
         self.active_tab = Some(index);
     }
 
@@ -209,12 +233,34 @@ impl Layout {
         });
     }
 
-    /// Drops the file tabs whose file `exists` rejects, after a restart.
-    pub fn drop_missing_files(&mut self, exists: impl Fn(&Path) -> bool) {
+    /// Drops the tabs that a restart cannot bring back: files that `exists`
+    /// rejects, and chats without a message, which Claude Code does not keep.
+    pub fn drop_lost_tabs(&mut self, exists: impl Fn(&Path) -> bool) {
         self.retain_tabs(|tab| match tab {
             Tab::File { path, .. } => exists(path),
-            Tab::Chat { .. } | Tab::Diff { .. } => true,
+            Tab::Chat { session_id, .. } => !Self::is_unstarted(session_id),
+            Tab::Diff { .. } => true,
         });
+    }
+
+    /// The id, in this run of the app, of a chat without a message.
+    pub fn unstarted_id(number: usize) -> String {
+        format!("{UNSTARTED}{number}")
+    }
+
+    pub fn is_unstarted(session_id: &str) -> bool {
+        session_id.starts_with(UNSTARTED)
+    }
+
+    /// Gives the tab of an unstarted chat its real session id.
+    pub fn chat_started(&mut self, unstarted: &str, id: &str) {
+        for tab in &mut self.tabs {
+            if let Tab::Chat { session_id, .. } = tab
+                && session_id == unstarted
+            {
+                *session_id = id.to_owned();
+            }
+        }
     }
 
     /// Keeps the active tab active, or else activates the one that takes its place.
@@ -301,16 +347,25 @@ fn check_version(path: &Path, bytes: &[u8]) -> Result<(), StateError> {
     match version {
         VERSION => Ok(()),
         0 => Err(corrupt(path, "version 0 does not exist")),
-        found => Err(StateError::FutureVersion { path: path.into(), found }),
+        found => Err(StateError::FutureVersion {
+            path: path.into(),
+            found,
+        }),
     }
 }
 
 fn io_error(path: &Path, source: io::Error) -> StateError {
-    StateError::Io { path: path.into(), source }
+    StateError::Io {
+        path: path.into(),
+        source,
+    }
 }
 
 fn corrupt(path: &Path, reason: impl ToString) -> StateError {
-    StateError::Corrupt { path: path.into(), reason: reason.to_string() }
+    StateError::Corrupt {
+        path: path.into(),
+        reason: reason.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -332,7 +387,10 @@ mod tests {
             next_fire: Some(once.and_utc()),
         };
         AppState {
-            projects: vec![Project { path: "/work/demo".into(), muted: true }],
+            projects: vec![Project {
+                path: "/work/demo".into(),
+                muted: true,
+            }],
             bots: vec![Bot {
                 id: "bot-1".into(),
                 name: "Release notes".into(),
@@ -346,11 +404,18 @@ mod tests {
             }],
             reminders: vec![
                 reminder("r-1", None, Schedule::Once { at: once }),
-                reminder("r-2", Some(Owner::Bot("bot-1".into())), Schedule::Daily { time: nine }),
+                reminder(
+                    "r-2",
+                    Some(Owner::Bot("bot-1".into())),
+                    Schedule::Daily { time: nine },
+                ),
                 reminder(
                     "r-3",
                     Some(Owner::Project("/work/demo".into())),
-                    Schedule::Weekly { days: vec![Weekday::Mon, Weekday::Fri], time: nine },
+                    Schedule::Weekly {
+                        days: vec![Weekday::Mon, Weekday::Fri],
+                        time: nine,
+                    },
                 ),
             ],
             settings: Settings {
@@ -394,7 +459,10 @@ mod tests {
     #[test]
     fn missing_file_loads_the_default_state() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(AppState::load(&state_path(&dir)).unwrap(), AppState::default());
+        assert_eq!(
+            AppState::load(&state_path(&dir)).unwrap(),
+            AppState::default()
+        );
     }
 
     #[test]
@@ -423,16 +491,27 @@ mod tests {
 
     #[test]
     fn corrupt_file_is_reported_and_kept_aside_on_save() {
-        for content in ["{\"version\":1,\"proj", "", "{}", r#"{"version":1,"projects":5}"#] {
+        for content in [
+            "{\"version\":1,\"proj",
+            "",
+            "{}",
+            r#"{"version":1,"projects":5}"#,
+        ] {
             let dir = tempfile::tempdir().unwrap();
             let path = existing(&dir, content);
 
-            assert!(matches!(AppState::load(&path), Err(StateError::Corrupt { .. })), "{content:?}");
+            assert!(
+                matches!(AppState::load(&path), Err(StateError::Corrupt { .. })),
+                "{content:?}"
+            );
             assert_eq!(fs::read_to_string(&path).unwrap(), content);
 
             sample().save(&path).unwrap();
             assert_eq!(AppState::load(&path).unwrap(), sample());
-            assert_eq!(fs::read_to_string(path.with_extension("corrupt")).unwrap(), content);
+            assert_eq!(
+                fs::read_to_string(path.with_extension("corrupt")).unwrap(),
+                content
+            );
         }
     }
 
@@ -443,21 +522,37 @@ mod tests {
         let content = r#"{"version":2,"projects":{"by_id":{}}}"#;
         let path = existing(&dir, content);
 
-        assert!(matches!(AppState::load(&path), Err(StateError::FutureVersion { found: 2, .. })));
-        assert!(matches!(sample().save(&path), Err(StateError::FutureVersion { found: 2, .. })));
+        assert!(matches!(
+            AppState::load(&path),
+            Err(StateError::FutureVersion { found: 2, .. })
+        ));
+        assert!(matches!(
+            sample().save(&path),
+            Err(StateError::FutureVersion { found: 2, .. })
+        ));
         assert_eq!(fs::read_to_string(&path).unwrap(), content);
     }
 
     fn file(name: &str) -> Tab {
-        Tab::File { project: "/work".into(), path: Path::new("/work").join(name) }
+        Tab::File {
+            project: "/work".into(),
+            path: Path::new("/work").join(name),
+        }
     }
 
     fn chat(session: &str) -> Tab {
-        Tab::Chat { owner: Owner::Project("/work".into()), session_id: session.into() }
+        Tab::Chat {
+            owner: Owner::Project("/work".into()),
+            session_id: session.into(),
+        }
     }
 
     fn layout(tabs: impl Into<Vec<Tab>>, active: usize) -> Layout {
-        Layout { tabs: tabs.into(), active_tab: Some(active), ..Layout::default() }
+        Layout {
+            tabs: tabs.into(),
+            active_tab: Some(active),
+            ..Layout::default()
+        }
     }
 
     #[test]
@@ -466,7 +561,10 @@ mod tests {
         layout.open_tab(file("a"));
         layout.open_tab(chat("1"));
         layout.open_tab(file("a"));
-        assert_eq!((layout.tabs, layout.active_tab), (vec![file("a"), chat("1")], Some(0)));
+        assert_eq!(
+            (layout.tabs, layout.active_tab),
+            (vec![file("a"), chat("1")], Some(0))
+        );
     }
 
     #[test]
@@ -475,7 +573,11 @@ mod tests {
             let mut layout = layout([file("a"), file("b"), file("c")], active);
             layout.close_tab(closed);
             assert_eq!(layout.tabs.len(), 2);
-            assert_eq!(layout.active_tab, Some(expected), "closed {closed} with {active} active");
+            assert_eq!(
+                layout.active_tab,
+                Some(expected),
+                "closed {closed} with {active} active"
+            );
         }
         let mut layout = layout([file("a")], 0);
         layout.close_tab(0);
@@ -503,12 +605,12 @@ mod tests {
         let exists = |path: &Path| path.ends_with("kept");
 
         let mut on_chat = layout(tabs.clone(), 1);
-        on_chat.drop_missing_files(exists);
+        on_chat.drop_lost_tabs(exists);
         assert_eq!(on_chat.tabs, [chat("1"), file("kept")]);
         assert_eq!(on_chat.active_tab, Some(0));
 
         let mut on_missing = layout(tabs, 3);
-        on_missing.drop_missing_files(exists);
+        on_missing.drop_lost_tabs(exists);
         assert_eq!(on_missing.active_tab, Some(1));
     }
 }

@@ -15,14 +15,15 @@ use gpui_component::{
     ActiveTheme as _, Disableable as _, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
-    input::{
-        Enter, Escape, IndentInline, InputEvent, MoveDown, MoveUp, Textarea, TextareaState,
-    },
+    input::{Enter, Escape, IndentInline, InputEvent, MoveDown, MoveUp, Textarea, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
 
-use crate::{adapters::files::project_files, session::Session};
+use crate::{
+    adapters::files::project_files,
+    session::{Phase, Session},
+};
 
 const MAX_MATCHES: usize = 8;
 
@@ -76,13 +77,19 @@ impl InputBar {
         self.text.update(cx, |text, cx| text.focus(window, cx));
     }
 
+    /// A message to a broken session would be lost.
+    fn is_usable(&self, cx: &Context<Self>) -> bool {
+        matches!(self.session.read(cx).phase(), Phase::Opening | Phase::Open)
+    }
+
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.text.read(cx).value();
-        if text.trim().is_empty() {
+        if text.trim().is_empty() || !self.is_usable(cx) {
             return;
         }
         self.session.read(cx).prompt(text.trim().to_owned());
-        self.text.update(cx, |text, cx| text.set_value("", window, cx));
+        self.text
+            .update(cx, |text, cx| text.set_value("", window, cx));
         self.mention = None;
         cx.notify();
     }
@@ -124,7 +131,10 @@ impl InputBar {
 
     /// Moves the selection, and returns whether there is a list to move in.
     fn select(&mut self, down: bool, cx: &mut Context<Self>) -> bool {
-        let Some(mention) = self.mention.as_mut().filter(|mention| !mention.matches.is_empty())
+        let Some(mention) = self
+            .mention
+            .as_mut()
+            .filter(|mention| !mention.matches.is_empty())
         else {
             return false;
         };
@@ -136,9 +146,13 @@ impl InputBar {
 
     /// Puts the selected file in the text, and returns whether there was one.
     fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(mention) = self.mention.take() else { return false };
+        let Some(mention) = self.mention.take() else {
+            return false;
+        };
         cx.notify();
-        let Some(path) = mention.matches.get(mention.selected) else { return false };
+        let Some(path) = mention.matches.get(mention.selected) else {
+            return false;
+        };
         // The cursor can have moved since the list opened.
         let state = self.text.read(cx);
         let value = state.value();
@@ -210,17 +224,22 @@ impl InputBar {
                 .label(label)
                 .tooltip(tooltip)
                 .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
-                    option.choices.iter().fold(menu.max_h(px(400.)).scrollable(true), |menu, choice| {
-                        let (session, option_id, value) =
-                            (session.clone(), option.id.clone(), choice.id.clone());
-                        menu.item(
-                            PopupMenuItem::new(choice_label(choice))
-                                .checked(choice.id == option.current)
-                                .on_click(move |_, _, cx| {
-                                    session.read(cx).set_option(option_id.clone(), value.clone());
-                                }),
-                        )
-                    })
+                    option.choices.iter().fold(
+                        menu.max_h(px(400.)).scrollable(true),
+                        |menu, choice| {
+                            let (session, option_id, value) =
+                                (session.clone(), option.id.clone(), choice.id.clone());
+                            menu.item(
+                                PopupMenuItem::new(choice_label(choice))
+                                    .checked(choice.id == option.current)
+                                    .on_click(move |_, _, cx| {
+                                        session
+                                            .read(cx)
+                                            .set_option(option_id.clone(), value.clone());
+                                    }),
+                            )
+                        },
+                    )
                 }),
         )
     }
@@ -236,10 +255,16 @@ fn choice_label(choice: &Choice) -> String {
 impl Render for InputBar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let session = self.session.read(cx);
-        let running =
-            matches!(session.chat().state(), SessionState::Working | SessionState::NeedsYou);
+        let running = matches!(
+            session.chat().state(),
+            SessionState::Working | SessionState::NeedsYou
+        );
         let empty = self.text.read(cx).value().trim().is_empty();
-        let send_tooltip = if running { "Send during this turn" } else { "Send" };
+        let send_tooltip = if running {
+            "Send during this turn"
+        } else {
+            "Send"
+        };
 
         v_flex()
             .relative()
@@ -290,7 +315,12 @@ impl Render for InputBar {
             .child(
                 h_flex()
                     .gap_1()
-                    .children(session.options().iter().map(|option| self.render_option(option, cx)))
+                    .children(
+                        session
+                            .options()
+                            .iter()
+                            .map(|option| self.render_option(option, cx)),
+                    )
                     .child(div().flex_1())
                     .when(running, |bar| {
                         bar.child(
@@ -312,7 +342,7 @@ impl Render for InputBar {
                                 .small()
                                 .icon(IconName::ArrowUp)
                                 .tooltip(send_tooltip)
-                                .disabled(empty)
+                                .disabled(empty || !self.is_usable(cx))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.submit(window, cx);
                                 })),
@@ -320,7 +350,9 @@ impl Render for InputBar {
                     ),
             )
             .when_some(
-                self.mention.as_ref().filter(|mention| !mention.matches.is_empty()),
+                self.mention
+                    .as_ref()
+                    .filter(|mention| !mention.matches.is_empty()),
                 |bar, mention| bar.child(self.render_matches(mention, cx)),
             )
     }
@@ -350,7 +382,10 @@ mod tests {
 
     impl Render for BottomBar {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            v_flex().size_full().child(div().flex_1()).child(self.0.clone())
+            v_flex()
+                .size_full()
+                .child(div().flex_1())
+                .child(self.0.clone())
         }
     }
 
@@ -373,7 +408,15 @@ mod tests {
         cx.simulate_resize(size(px(800.), px(700.)));
         cx.update(|window, cx| bar.update(cx, |bar, cx| bar.focus(window, cx)));
         settle(cx);
-        (Harness { bar, events, commands, folder }, cx)
+        (
+            Harness {
+                bar,
+                events,
+                commands,
+                folder,
+            },
+            cx,
+        )
     }
 
     fn settle(cx: &mut VisualTestContext) {
@@ -401,7 +444,8 @@ mod tests {
         }
 
         fn text(&self, cx: &mut VisualTestContext) -> String {
-            self.bar.read_with(cx, |bar, cx| bar.text.read(cx).value().to_string())
+            self.bar
+                .read_with(cx, |bar, cx| bar.text.read(cx).value().to_string())
         }
 
         fn command(&mut self) -> Option<Command> {
@@ -459,7 +503,9 @@ mod tests {
         settle(cx);
         assert!(cx.debug_bounds("mentions").is_none());
         harness.keys("enter", cx);
-        let Some(Command::Prompt(sent)) = harness.command() else { panic!("nothing sent") };
+        let Some(Command::Prompt(sent)) = harness.command() else {
+            panic!("nothing sent")
+        };
         assert!(sent.ends_with("@alp"), "{sent}");
 
         // A new file is offered the next time.
@@ -477,7 +523,10 @@ mod tests {
         click(cx, "stop");
         assert_eq!(harness.command(), Some(Command::Cancel));
 
-        let queued = Update::Queued { id: "q".into(), text: "more".into() };
+        let queued = Update::Queued {
+            id: "q".into(),
+            text: "more".into(),
+        };
         harness.send(Event::Chat(queued), cx);
         assert!(cx.debug_bounds("queued").is_some());
         harness.send(Event::Chat(Update::QueuedAccepted { id: "q".into() }), cx);
@@ -490,8 +539,11 @@ mod tests {
     #[gpui::test]
     fn picks_a_model(cx: &mut TestAppContext) {
         let (mut harness, cx) = open(cx);
-        let choice =
-            |id: &str| Choice { id: id.into(), name: id.to_uppercase(), description: None };
+        let choice = |id: &str| Choice {
+            id: id.into(),
+            name: id.to_uppercase(),
+            description: None,
+        };
         let model = SessionOption {
             id: "model".into(),
             name: "Model".into(),
@@ -504,7 +556,10 @@ mod tests {
         harness.keys("down", cx);
         harness.keys("down", cx);
         harness.keys("enter", cx);
-        let picked = Command::SetOption { option: "model".into(), value: "haiku".into() };
+        let picked = Command::SetOption {
+            option: "model".into(),
+            value: "haiku".into(),
+        };
         assert_eq!(harness.command(), Some(picked));
     }
 }

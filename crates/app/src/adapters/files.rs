@@ -24,7 +24,11 @@ pub fn project_files(folder: &Path) -> Vec<String> {
         .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
         .filter_map(|entry| {
             let path = entry.path().strip_prefix(folder).ok()?.to_str()?;
-            Some(if cfg!(windows) { path.replace('\\', "/") } else { path.to_owned() })
+            Some(if cfg!(windows) {
+                path.replace('\\', "/")
+            } else {
+                path.to_owned()
+            })
         })
         .take(MAX_FILES)
         .collect()
@@ -41,7 +45,11 @@ pub struct Entry {
 
 impl Entry {
     pub fn name(&self) -> String {
-        self.path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+        self.path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
     }
 }
 
@@ -62,11 +70,19 @@ pub fn list_folder(folder: &Path, show_ignored: bool) -> io::Result<Vec<Entry>> 
         let path = entry?.path();
         let ignored = !kept.contains(&path);
         if !ignored || show_ignored {
-            entries.push(Entry { is_folder: path.is_dir(), path, ignored });
+            entries.push(Entry {
+                is_folder: path.is_dir(),
+                path,
+                ignored,
+            });
         }
     }
     entries.sort_by_cached_key(|entry| {
-        (Reverse(entry.is_folder), entry.name().to_lowercase(), entry.name())
+        (
+            Reverse(entry.is_folder),
+            entry.name().to_lowercase(),
+            entry.name(),
+        )
     });
     Ok(entries)
 }
@@ -103,7 +119,13 @@ mod tests {
     #[test]
     fn lists_hidden_files_but_not_ignored_ones() {
         let folder = tempfile::tempdir().unwrap();
-        for path in [".git/config", ".github/ci.yml", "src/a.rs", "target/b", ".gitignore"] {
+        for path in [
+            ".git/config",
+            ".github/ci.yml",
+            "src/a.rs",
+            "target/b",
+            ".gitignore",
+        ] {
             let path = folder.path().join(path);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, "target\n").unwrap();
@@ -116,7 +138,15 @@ mod tests {
     #[test]
     fn lists_one_folder_with_folders_first() {
         let root = tempfile::tempdir().unwrap();
-        for path in [".git/HEAD", "b.txt", "A.txt", "src/deep/x", "target/x", ".gitignore", "lib/y"] {
+        for path in [
+            ".git/HEAD",
+            "b.txt",
+            "A.txt",
+            "src/deep/x",
+            "target/x",
+            ".gitignore",
+            "lib/y",
+        ] {
             let path = root.path().join(path);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, "target\n*.log\n").unwrap();
@@ -124,15 +154,34 @@ mod tests {
         fs::write(root.path().join("src/a.log"), "").unwrap();
         let list = |folder: &str, show_ignored| {
             let entries = list_folder(&root.path().join(folder), show_ignored).unwrap();
-            entries.iter().map(|it| (it.name(), it.ignored)).collect::<Vec<_>>()
+            entries
+                .iter()
+                .map(|it| (it.name(), it.ignored))
+                .collect::<Vec<_>>()
         };
         let named = |names: &[(&str, bool)]| -> Vec<_> {
-            names.iter().map(|(name, ignored)| ((*name).to_owned(), *ignored)).collect()
+            names
+                .iter()
+                .map(|(name, ignored)| ((*name).to_owned(), *ignored))
+                .collect()
         };
-        let kept =
-            [("lib", false), ("src", false), (".gitignore", false), ("A.txt", false), ("b.txt", false)];
+        let kept = [
+            ("lib", false),
+            ("src", false),
+            (".gitignore", false),
+            ("A.txt", false),
+            ("b.txt", false),
+        ];
         assert_eq!(list("", false), named(&kept));
-        assert_eq!(list("", true)[..4], named(&[(".git", true), ("lib", false), ("src", false), ("target", true)]));
+        assert_eq!(
+            list("", true)[..4],
+            named(&[
+                (".git", true),
+                ("lib", false),
+                ("src", false),
+                ("target", true)
+            ])
+        );
         // The `.gitignore` of a parent folder counts.
         assert_eq!(list("src", false), named(&[("deep", false)]));
         assert!(list_folder(&root.path().join("gone"), false).is_err());
@@ -146,7 +195,10 @@ mod tests {
             fs::write(&path, bytes).unwrap();
             read_file(&path).unwrap()
         };
-        assert_eq!(read("fn ñ() {}\r\n".as_bytes()), Content::Text("fn ñ() {}\r\n".into()));
+        assert_eq!(
+            read("fn ñ() {}\r\n".as_bytes()),
+            Content::Text("fn ñ() {}\r\n".into())
+        );
         assert_eq!(read(b""), Content::Text(String::new()));
         assert_eq!(read(b"PNG\0\x01"), Content::Binary);
         assert_eq!(read(b"caf\xe9"), Content::Binary);

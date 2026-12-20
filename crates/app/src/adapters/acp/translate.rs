@@ -6,10 +6,11 @@
 use agent_client_protocol::{
     Error,
     v1::schema::{
-        ConfigOptionUpdate, ContentBlock, ContentChunk, Meta, PermissionOptionKind, PlanEntryStatus, PromptResponse,
-        RequestPermissionRequest, SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
-        SessionConfigSelectOptions, SessionInfo, SessionNotification, SessionUpdate, StopReason, ToolCallContent,
-        ToolCallStatus, ToolCallUpdate, ToolKind as AcpToolKind,
+        ConfigOptionUpdate, ContentBlock, ContentChunk, Meta, PermissionOptionKind,
+        PlanEntryStatus, PromptResponse, RequestPermissionRequest, SessionConfigKind,
+        SessionConfigOption, SessionConfigOptionCategory, SessionConfigSelectOptions, SessionInfo,
+        SessionNotification, SessionUpdate, StopReason, ToolCallContent, ToolCallStatus,
+        ToolCallUpdate, ToolKind as AcpToolKind,
     },
 };
 use chrono::{DateTime, Utc};
@@ -34,15 +35,13 @@ pub fn notification(method: &str, params: &Value) -> Option<Event> {
     match method {
         "session/update" => match SessionNotification::deserialize(params) {
             Ok(notification) => match notification.update {
-                SessionUpdate::ConfigOptionUpdate(ConfigOptionUpdate { config_options, .. }) => {
-                    Some(Event::Options(session_options(config_options)))
-                }
+                SessionUpdate::ConfigOptionUpdate(ConfigOptionUpdate {
+                    config_options, ..
+                }) => Some(Event::Options(session_options(config_options))),
                 SessionUpdate::CurrentModeUpdate(update) => {
                     Some(Event::Mode(update.current_mode_id.to_string()))
                 }
-                SessionUpdate::SessionInfoUpdate(update) => {
-                    update.title.take().map(Event::Title)
-                }
+                SessionUpdate::SessionInfoUpdate(update) => update.title.take().map(Event::Title),
                 update => session_update(update).map(Event::Chat),
             },
             Err(error) => {
@@ -64,7 +63,10 @@ fn session_update(update: SessionUpdate) -> Option<Update> {
             let subagent = matches!(claude_code(&call.meta, "toolName"), Some("Agent" | "Task"))
                 .then(|| DEFAULT_SUBAGENT.to_owned());
             let update = tool_update(call.into());
-            Some(Update::Tool(ToolUpdate { subagent: update.subagent.or(subagent), ..update }))
+            Some(Update::Tool(ToolUpdate {
+                subagent: update.subagent.or(subagent),
+                ..update
+            }))
         }
         SessionUpdate::ToolCallUpdate(update) => Some(Update::Tool(tool_update(update))),
         SessionUpdate::Plan(plan) => Some(Update::Plan(
@@ -101,7 +103,9 @@ pub fn session_options(options: Vec<SessionConfigOption>) -> Vec<SessionOption> 
             SessionConfigOptionCategory::Mode => OptionKind::Mode,
             _ => return None,
         };
-        let SessionConfigKind::Select(select) = option.kind else { return None };
+        let SessionConfigKind::Select(select) = option.kind else {
+            return None;
+        };
         let choices = match select.options {
             SessionConfigSelectOptions::Ungrouped(choices) => choices,
             SessionConfigSelectOptions::Grouped(groups) => {
@@ -132,12 +136,18 @@ fn message(chunk: ContentChunk) -> Option<Message> {
     if claude_code(&chunk.meta, "parentToolUseId").is_some() {
         return None;
     }
-    Some(Message { id: chunk.message_id.map(|id| id.to_string()), text: text(&chunk.content) })
+    Some(Message {
+        id: chunk.message_id.map(|id| id.to_string()),
+        text: text(&chunk.content),
+    })
 }
 
 fn tool_update(update: ToolCallUpdate) -> ToolUpdate {
     let fields = update.fields;
-    let subagent = fields.raw_input.as_ref().and_then(|input| input["subagent_type"].as_str());
+    let subagent = fields
+        .raw_input
+        .as_ref()
+        .and_then(|input| input["subagent_type"].as_str());
     ToolUpdate {
         id: update.tool_call_id.to_string(),
         title: fields.title,
@@ -174,9 +184,12 @@ fn tool_update(update: ToolCallUpdate) -> ToolUpdate {
                 })
                 .collect()
         }),
-        locations: fields
-            .locations
-            .map(|locations| locations.into_iter().map(|location| location.path).collect()),
+        locations: fields.locations.map(|locations| {
+            locations
+                .into_iter()
+                .map(|location| location.path)
+                .collect()
+        }),
         subagent: subagent.map(Into::into),
         parent: claude_code(&update.meta, "parentToolUseId").map(Into::into),
     }
@@ -267,17 +280,21 @@ pub fn usage_windows(quota: &Value) -> Option<Vec<UsageWindow>> {
             _ => UsageLevel::Normal,
         },
     };
-    let windows = quota.pools.into_iter().filter(|pool| pool.pool_id != "extra_usage").flat_map(|pool| {
-        // The plan has several windows. Any other pool is the one window of a model.
-        let plan = pool.pool_id == "plan";
-        pool.meters.into_iter().map(move |meter| {
-            if plan {
-                window(meter.meter_id.clone(), meter.label.clone(), meter)
-            } else {
-                window(pool.pool_id.clone(), pool.label.clone(), meter)
-            }
-        })
-    });
+    let windows = quota
+        .pools
+        .into_iter()
+        .filter(|pool| pool.pool_id != "extra_usage")
+        .flat_map(|pool| {
+            // The plan has several windows. Any other pool is the one window of a model.
+            let plan = pool.pool_id == "plan";
+            pool.meters.into_iter().map(move |meter| {
+                if plan {
+                    window(meter.meter_id.clone(), meter.label.clone(), meter)
+                } else {
+                    window(pool.pool_id.clone(), pool.label.clone(), meter)
+                }
+            })
+        });
     Some(windows.collect())
 }
 
@@ -319,7 +336,10 @@ mod tests {
                 None => {
                     if let Some(option) = result["outcome"]["optionId"].as_str() {
                         let id = message["id"].to_string();
-                        chat.apply(Update::PermissionAnswered { id, option: option.into() });
+                        chat.apply(Update::PermissionAnswered {
+                            id,
+                            option: option.into(),
+                        });
                     } else if result["stopReason"].is_string() {
                         let response = PromptResponse::deserialize(result).unwrap();
                         chat.apply(Update::TurnEnded(turn_end(&Ok(response))));
@@ -332,8 +352,9 @@ mod tests {
 
     #[test]
     fn translates_a_turn_with_an_edit_a_permission_and_a_subagent() {
-        let (chat, _) =
-            replay(include_str!("../../../tests/fixtures/acp/edit_permission_subagent.jsonl"));
+        let (chat, _) = replay(include_str!(
+            "../../../tests/fixtures/acp/edit_permission_subagent.jsonl"
+        ));
         assert_eq!(chat.state(), SessionState::Done);
 
         let tools: Vec<_> = chat
@@ -344,8 +365,10 @@ mod tests {
                 _ => None,
             })
             .collect();
-        let summary: Vec<_> =
-            tools.iter().map(|tool| (tool.title.as_str(), tool.kind, tool.status)).collect();
+        let summary: Vec<_> = tools
+            .iter()
+            .map(|tool| (tool.title.as_str(), tool.kind, tool.status))
+            .collect();
         assert_eq!(
             summary,
             [
@@ -365,7 +388,9 @@ mod tests {
             }]
         );
 
-        let [.., launch, child] = tools[..] else { panic!("{tools:?}") };
+        let [.., launch, child] = tools[..] else {
+            panic!("{tools:?}")
+        };
         assert_eq!(launch.subagent.as_deref(), Some("general-purpose"));
         assert_eq!(launch.parent, None);
         assert_eq!(child.parent.as_ref(), Some(&launch.id));
@@ -393,8 +418,10 @@ mod tests {
         let status = include_str!("../../../tests/fixtures/acp/quota_status.json");
         let windows = usage_windows(&serde_json::from_str(status).unwrap()).unwrap();
         assert_eq!(pushed[1], windows);
-        let summary: Vec<_> =
-            windows.iter().map(|w| (w.id.as_str(), w.used_percent, w.level)).collect();
+        let summary: Vec<_> = windows
+            .iter()
+            .map(|w| (w.id.as_str(), w.used_percent, w.level))
+            .collect();
         assert_eq!(
             summary,
             [
@@ -402,7 +429,10 @@ mod tests {
                 ("seven_day", Some(9.7), UsageLevel::Normal),
             ]
         );
-        assert_eq!(windows[0].resets_at, Some("2026-12-19T10:10:00Z".parse().unwrap()));
+        assert_eq!(
+            windows[0].resets_at,
+            Some("2026-12-19T10:10:00Z".parse().unwrap())
+        );
     }
 
     #[test]
@@ -414,7 +444,10 @@ mod tests {
             { "poolId": "extra_usage", "label": "Extra usage", "meters": [meter("ok")] },
         ]});
         let windows = usage_windows(&quota).unwrap();
-        let summary: Vec<_> = windows.iter().map(|w| (&*w.id, &*w.label, w.level)).collect();
+        let summary: Vec<_> = windows
+            .iter()
+            .map(|w| (&*w.id, &*w.label, w.level))
+            .collect();
         assert_eq!(
             summary,
             [
@@ -444,9 +477,14 @@ mod tests {
         let Some(Event::Options(options)) = notification("session/update", &update) else {
             panic!("no options");
         };
-        let summary: Vec<_> =
-            options.iter().map(|o| (o.kind, o.current_name(), o.choices.len())).collect();
-        assert_eq!(summary, [(OptionKind::Model, "B", 2), (OptionKind::Mode, "B", 2)]);
+        let summary: Vec<_> = options
+            .iter()
+            .map(|o| (o.kind, o.current_name(), o.choices.len()))
+            .collect();
+        assert_eq!(
+            summary,
+            [(OptionKind::Model, "B", 2), (OptionKind::Mode, "B", 2)]
+        );
     }
 
     #[test]

@@ -1,0 +1,138 @@
+# Acceptance
+
+Result of each spec scenario of the change `bootstrap-claude-gui`.
+
+Nothing has been checked on Windows yet, so every Windows result is pending.
+The Linux column says how the scenario was checked there:
+
+- **real**: with real Claude Code turns, in an ignored test (`works_with_real_claude`
+  or `tests/acp_adapter.rs`)
+- **test**: by an automated test without Claude
+- **screen**: seen in the running app
+- **—**: not checked
+
+## app-shell
+
+| Scenario | Linux | Windows | Notes |
+|---|---|---|---|
+| First launch | test, screen | pending |  |
+| Toggle side panels | test | pending |  |
+| Close a running chat tab | test | pending |  |
+| Restart restores layout | test, screen | pending | With file tabs. The active tab can be scrolled out of view when there are many. |
+| Missing file on restore | test | pending | Tested in `domain`. |
+
+## agent-sessions
+
+| Scenario | Linux | Windows | Notes |
+|---|---|---|---|
+| New session in a project | real | pending |  |
+| Adapter missing or fails to start | test, screen | pending | Run with a path that does not exist. |
+| Not logged in | test | pending | With a fake adapter. Never seen with a logged-out account. |
+| Streaming reply | real | pending |  |
+| Tool call with edit | real | pending |  |
+| Steer during a turn | real | pending |  |
+| Stop | real | pending | Through the adapter. The button is only tested with a fake session. |
+| Approve a command | real | pending |  |
+| Switch model | real | pending | Through the adapter. The menu is only tested with a fake session. |
+| Turn completes | real | pending |  |
+| Reopen after restart | real | pending | The window is rebuilt in the same process. |
+
+## projects
+
+| Scenario | Linux | Windows | Notes |
+|---|---|---|---|
+| Add a folder | test | pending | The folder picker itself was not opened. |
+| Add a duplicate | test | pending |  |
+| Remove | test | pending |  |
+| Select a session | test | pending |  |
+| Switch tabs across projects | test | pending |  |
+| Folder missing | test | pending |  |
+
+## bots
+
+| Scenario | Linux | Windows | Notes |
+|---|---|---|---|
+| Create a bot | test | pending |  |
+| Invalid folder | test | pending |  |
+| Delete a bot | test | pending |  |
+| Open a bot | test, screen | pending |  |
+| Role is applied | real | pending |  |
+| Bot waiting for permission | test | pending |  |
+| New conversation | test | pending |  |
+
+## usage-limits
+
+| Scenario | Linux | Windows | Notes |
+|---|---|---|---|
+| Initial read | real | pending | On one run the adapter had no limits for 60 s. The refresh action or the next turn reads them again. |
+| Update pushed | test | pending |  |
+| Countdown advances | — | pending | The formatting is tested; nobody watched a minute pass. |
+| Window exhausted | — | pending | The level is tested in `domain`; the color and tooltip were not seen. |
+| Reset time passes | test | pending | Tested in `domain`. |
+| API key login | test | pending | With a fake session. Not tried with an API key. |
+| Refresh | test | pending |  |
+
+## subagents
+
+| Scenario | Linux | Windows | Notes |
+|---|---|---|---|
+| Both scopes | test | pending |  |
+| Malformed file | test | pending |  |
+| Create in project scope | test | pending |  |
+| Name clash | test | pending |  |
+| Delete | test | pending |  |
+| External change | test | pending |  |
+| Subagent launched | real | pending |  |
+| Subagent finishes | real | pending |  |
+
+## notifications
+
+| Scenario | Linux | Windows | Notes |
+|---|---|---|---|
+| Needs permission in background | test | pending | With a fake notifier. |
+| Focused chat | test | pending |  |
+| Indicator cleared | test | pending |  |
+| Muted bot | test | pending | Tested with a muted project, which follows the same rule. |
+| One-off reminder fires | test, screen | pending | mako showed it on time. |
+| Repeating reminder | test | pending | Tested in `domain`. |
+| Missed while closed | test, screen | pending | mako showed it. |
+| Linked reminder clicked | screen | pending | Clicked through `makoctl invoke`. |
+
+## git-panel
+
+| Scenario | Linux | Windows | Notes |
+|---|---|---|---|
+| Agent edits a file | real | pending | Shown after 0.24 s and 0.33 s in two runs. |
+| Not a repository | test | pending |  |
+| Stage a file | test | pending |  |
+| Discard needs confirmation | test | pending |  |
+| Discard untracked | test | pending |  |
+| Open diff | test | pending |  |
+| Commit with keyboard | test | pending |  |
+| Commit fails | test | pending |  |
+| Detached HEAD | test | pending | Tested in the adapter. |
+
+## file-explorer
+
+| Scenario | Linux | Windows | Notes |
+|---|---|---|---|
+| Expand a folder | test | pending |  |
+| Show ignored files | test | pending |  |
+| Agent creates a file | test | pending | The test creates the file, not an agent. |
+| Open file | test | pending |  |
+| Reveal active file | test | pending |  |
+| Fuzzy find | test | pending |  |
+
+## file-editor
+
+| Scenario | Linux | Windows | Notes |
+|---|---|---|---|
+| Open a Rust file | screen | pending |  |
+| Unknown file type | test | pending |  |
+| Binary or very large file | test | pending |  |
+| Save | test | pending |  |
+| Close with unsaved changes | test | pending |  |
+| Agent edits an open clean file | test | pending | The test edits the file, not an agent. |
+| Conflict | real | pending |  |
+| Find in file | test | pending | The search box opens and takes the query. The highlighted matches were not seen. |
+| No language server | screen | pending | The app had no child processes with `.ts`, `.py` and `.rs` files open. |

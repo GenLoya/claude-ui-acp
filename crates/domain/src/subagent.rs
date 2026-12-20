@@ -19,8 +19,13 @@ const FENCE: &str = "---";
 impl Definition {
     /// The error is a reason to show the user.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let text = text.strip_prefix('\u{feff}').unwrap_or(text).replace("\r\n", "\n");
-        let rest = text.strip_prefix("---\n").ok_or("The file does not start with frontmatter")?;
+        let text = text
+            .strip_prefix('\u{feff}')
+            .unwrap_or(text)
+            .replace("\r\n", "\n");
+        let rest = text
+            .strip_prefix("---\n")
+            .ok_or("The file does not start with frontmatter")?;
         // An empty frontmatter ends at once.
         let (yaml, prompt) = rest
             .strip_prefix(FENCE)
@@ -36,9 +41,13 @@ impl Definition {
         };
         let field = |key: &str| match frontmatter.get(key)? {
             Value::String(text) => Some(text.trim().to_owned()).filter(|text| !text.is_empty()),
-            Value::Sequence(items) => {
-                Some(items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
-            }
+            Value::Sequence(items) => Some(
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ),
             _ => None,
         };
         Ok(Self {
@@ -70,12 +79,22 @@ impl Definition {
         set("tools", self.tools.as_deref());
         set("model", self.model.as_deref());
         let yaml = serde_yaml::to_string(&frontmatter).expect("a mapping of plain values is YAML");
-        format!("{FENCE}\n{yaml}{FENCE}\n\n{}\n", self.prompt.trim_matches('\n'))
+        format!(
+            "{FENCE}\n{yaml}{FENCE}\n\n{}\n",
+            self.prompt.trim_matches('\n')
+        )
     }
 
     fn unchanged(&self, key: &str, value: &str) -> bool {
-        let Some(Value::Sequence(items)) = self.frontmatter.get(key) else { return false };
-        items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ") == value
+        let Some(Value::Sequence(items)) = self.frontmatter.get(key) else {
+            return false;
+        };
+        items
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", ")
+            == value
     }
 
     /// Why the definition cannot be saved, if it cannot.
@@ -112,7 +131,10 @@ mod tests {
         assert_eq!(definition.model, None);
         assert_eq!(definition.prompt, "# Role\n\n---\nReview.");
         assert_eq!(definition.to_text(), FILE);
-        assert_eq!(Definition::parse(&FILE.replace('\n', "\r\n")).unwrap(), definition);
+        assert_eq!(
+            Definition::parse(&FILE.replace('\n', "\r\n")).unwrap(),
+            definition
+        );
     }
 
     #[test]
@@ -122,7 +144,9 @@ mod tests {
         definition.model = Some("haiku".into());
         definition.prompt = "Short.".into();
         let text = definition.to_text();
-        assert!(text.contains("color: blue") && text.contains("Stop: []") && !text.contains("Grep"));
+        assert!(
+            text.contains("color: blue") && text.contains("Stop: []") && !text.contains("Grep")
+        );
         let again = Definition::parse(&text).unwrap();
         assert_eq!((again.tools, again.model.as_deref()), (None, Some("haiku")));
         assert_eq!(again.prompt, "Short.");

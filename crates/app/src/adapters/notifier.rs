@@ -85,6 +85,9 @@ fn show(
     toast: Toast,
     _clicked: impl Fn(Option<Target>) + Send + 'static,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    notify_rust::Notification::new().summary(&toast.title).body(&toast.body).show()?;
+    notify_rust::Notification::new()
+        .summary(&toast.title)
+        .body(&toast.body)
+        .show()?;
     Ok(())
 }

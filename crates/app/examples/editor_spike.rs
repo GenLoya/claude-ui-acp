@@ -1,4 +1,7 @@
-use gpui::{AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Window, WindowOptions, div};
+use gpui::{
+    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Window,
+    WindowOptions, div,
+};
 use gpui_component::{
     Root,
     input::{Editor, EditorState},
@@ -15,12 +18,18 @@ impl Render for Spike {
 }
 
 fn main() {
-    let path = std::env::args().nth(1).unwrap_or_else(|| file!().to_string());
+    let path = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| file!().to_string());
     let text = std::fs::read_to_string(&path).expect("read file");
     gpui_platform::application().run(move |cx| {
         gpui_component::init(cx);
         let window = cx.open_window(WindowOptions::default(), |window, cx| {
-            let editor = cx.new(|cx| EditorState::new(window, cx).language("rust").default_value(text));
+            let editor = cx.new(|cx| {
+                EditorState::new(window, cx)
+                    .language("rust")
+                    .default_value(text)
+            });
             let view = cx.new(|_| Spike { editor });
             cx.new(|cx| Root::new(view, window, cx))
         });

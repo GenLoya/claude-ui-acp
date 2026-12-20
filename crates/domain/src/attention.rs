@@ -66,11 +66,20 @@ mod tests {
             assert!(!happening.notifies(&settings, false, true), "watched");
         }
         let notified = |settings: &Settings| ALL.map(|it| it.notifies(settings, false, false));
-        let off = Settings { notify_needs_you: false, ..Settings::default() };
+        let off = Settings {
+            notify_needs_you: false,
+            ..Settings::default()
+        };
         assert_eq!(notified(&off), [false, true, true]);
-        let off = Settings { notify_done: false, ..Settings::default() };
+        let off = Settings {
+            notify_done: false,
+            ..Settings::default()
+        };
         assert_eq!(notified(&off), [true, false, true]);
-        let off = Settings { notify_failed: false, ..Settings::default() };
+        let off = Settings {
+            notify_failed: false,
+            ..Settings::default()
+        };
         assert_eq!(notified(&off), [true, true, false]);
     }
 
