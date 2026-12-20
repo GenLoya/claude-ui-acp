@@ -22,6 +22,9 @@ The Linux column says how the scenario was checked there:
 | Switch between sections | test | pending |  |
 | Section without tabs | test | pending |  |
 | Open from elsewhere | test | pending |  |
+| Look at the settings and go back | test | pending |  |
+| Change a setting | test | pending |  |
+| Open a file from the settings | test | pending |  |
 | Close a running chat tab | test | pending |  |
 | Restart restores layout | test, screen | pending | With file tabs. The active tab can be scrolled out of view when there are many. |
 | Missing file on restore | test | pending | Tested in `domain`. |

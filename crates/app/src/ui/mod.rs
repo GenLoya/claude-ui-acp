@@ -11,5 +11,5 @@ mod question;
 mod quick_open;
 mod reminder_form;
 mod rename_form;
-mod settings_form;
+mod settings_view;
 pub mod workspace;

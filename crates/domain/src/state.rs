@@ -136,6 +136,7 @@ pub struct Layout {
     pub left_width: f32,
     pub right_width: f32,
     pub left_tab: LeftTab,
+    pub settings_page: SettingsPage,
     pub right_tab: RightTab,
     /// Whose tabs are in `tabs`. Each section has its own.
     pub section: Section,
@@ -163,6 +164,7 @@ impl Default for Layout {
             left_width: 300.0,
             right_width: 380.0,
             left_tab: LeftTab::Projects,
+            settings_page: SettingsPage::Notifications,
             right_tab: RightTab::Git,
             section: Section::Projects,
             tabs: Vec::new(),
@@ -179,6 +181,15 @@ pub enum LeftTab {
     Bots,
     Projects,
     Reminders,
+    /// Takes the place of the tabs in the center.
+    Settings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingsPage {
+    Notifications,
+    ClaudeCode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

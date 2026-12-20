@@ -33,8 +33,12 @@ use gpui_component::{
 };
 
 use super::{
-    agents_panel::AgentsPanel, chat::ChatView, diff_tab::DiffTab, file_tab::FileTab,
+    agents_panel::AgentsPanel,
+    chat::ChatView,
+    diff_tab::DiffTab,
+    file_tab::FileTab,
     quick_open::QuickOpen,
+    settings_view::{SettingsChanged, SettingsView},
 };
 use crate::{
     adapters::{
@@ -89,13 +93,13 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// The section of the center that goes with a sidebar. Reminders open nothing
-/// there, so they leave it as it is.
+/// The tabs that go with a sidebar. Reminders open nothing, so they leave the
+/// center as it is.
 fn section(tab: LeftTab) -> Option<Section> {
     match tab {
         LeftTab::Bots => Some(Section::Bots),
         LeftTab::Projects => Some(Section::Projects),
-        LeftTab::Reminders => None,
+        LeftTab::Reminders | LeftTab::Settings => None,
     }
 }
 
@@ -149,6 +153,7 @@ pub struct Workspace {
     selected: Option<PathBuf>,
     /// The bot that is open in the Bots section, also without a tab.
     selected_bot: Option<String>,
+    settings: Entity<SettingsView>,
     /// The projects whose sessions are hidden.
     collapsed: HashSet<Owner>,
     /// The projects and bots that show every session.
@@ -164,7 +169,7 @@ pub struct Workspace {
     notice: Option<SharedString>,
     panels: Entity<ResizableState>,
     focus: FocusHandle,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl Workspace {
@@ -184,7 +189,13 @@ impl Workspace {
         // Key bindings only reach the workspace while focus is inside it.
         window.focus(&focus, cx);
         let agents = cx.new(|cx| AgentsPanel::new(services.home.as_deref(), cx));
+        let (settings, page) = (state.settings.clone(), state.layout.settings_page);
+        let settings = cx.new(|cx| SettingsView::new(settings, page, window, cx));
         let subscriptions = [
+            cx.subscribe(&settings, |this, _, SettingsChanged(settings), cx| {
+                this.state.settings = settings.clone();
+                this.save(cx);
+            }),
             Self::follow_agents(&agents, window, cx),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
@@ -206,6 +217,7 @@ impl Workspace {
             models: None,
             selected: None,
             selected_bot: None,
+            settings,
             collapsed: HashSet::new(),
             unfolded: HashSet::new(),
             missing_folders: HashSet::new(),
@@ -364,7 +376,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ToggleLeftPanel, _, cx| this.toggle_left(cx)))
             .on_action(cx.listener(|this, _: &ToggleRightPanel, _, cx| this.toggle_right(cx)))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
-                if let Some(index) = this.state.layout.active_tab {
+                // Nothing closes while the settings hide the tabs.
+                if let Some(index) = this.state.layout.active_tab
+                    && this.active_tab().is_some()
+                {
                     this.ask_close_tab(index, window, cx);
                 }
             }))

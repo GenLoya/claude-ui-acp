@@ -921,7 +921,6 @@ fn tells_what_happens_in_chats_that_are_not_watched(cx: &mut TestAppContext) {
     app.update(|this, _, cx| this.toggle_muted(&Owner::Project(project), cx));
     app.click("settings");
     app.click("notify-failed");
-    app.keys("enter");
     assert!(!app.saved().settings.notify_failed);
     app.chat(1, Update::PromptSent("more".into()));
     app.chat(1, Update::TurnEnded(TurnEnd::Failed("x".into())));
@@ -1991,4 +1990,42 @@ fn each_section_shows_what_it_had_open(cx: &mut TestAppContext) {
     assert!(app.shows("add-project"));
     assert_eq!(shown(&mut app), (2, Some(0)));
     assert_eq!(app.saved().layout, app.state().layout);
+}
+
+#[gpui::test]
+fn the_settings_take_the_place_of_the_tabs(cx: &mut TestAppContext) {
+    let mut app = Fixture::new(cx);
+    let project = app.add_project("app");
+    fs::write(project.join("a.txt"), "text").unwrap();
+    app.click("new-session-app");
+    app.start(0, "s1", "hi");
+    app.click("settings");
+    assert!(app.shows("settings-view") && app.shows("notify-done"));
+    assert!(!app.shows("tab-0") && !app.shows("add-project"));
+    app.click("notify-done");
+    assert!(!app.saved().settings.notify_done, "it applies at once");
+
+    app.click("settings-Claude Code");
+    app.fill("Adapter", "/no/such/adapter");
+    let path = app.saved().settings.adapter_path;
+    assert_eq!(path.as_deref(), Some(Path::new("/no/such/adapter")));
+    assert!(app.shows("adapter-missing"));
+    app.fill("Adapter", "claude-agent-acp");
+    assert!(!app.shows("adapter-missing"));
+
+    // The hidden chat is not watched, and its tab cannot be closed by mistake.
+    app.keys(secondary!("w"));
+    app.chat(0, ask_permission());
+    assert_eq!(app.toasts().len(), 1);
+    assert!(app.shows("left-Projects-needs-you"));
+    app.click("left-Projects");
+    assert!(app.shows("tab-0") && !app.shows("settings-view"));
+
+    // The page is still there, and a file opens in the section from before.
+    app.click("settings");
+    assert!(app.shows("field-Adapter"));
+    app.click("right-Files");
+    app.wait_for("the tree", |app| app.shows("tree-a.txt"));
+    app.click("tree-a.txt");
+    assert!(app.shows("tab-1") && app.shows("add-project"));
 }

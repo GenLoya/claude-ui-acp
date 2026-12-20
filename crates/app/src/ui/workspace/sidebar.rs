@@ -6,7 +6,9 @@ use chrono::{DateTime, Local, Utc};
 use domain::{
     attention::Unseen,
     chat::SessionState,
-    state::{self, Bot, Layout, LeftTab, Owner, Project, Reminder, Schedule, Section},
+    state::{
+        self, Bot, Layout, LeftTab, Owner, Project, Reminder, Schedule, Section, SettingsPage,
+    },
 };
 use gpui::{
     AnyElement, App, Context, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -24,7 +26,9 @@ use gpui_component::{
 };
 
 use super::Workspace;
-use crate::ui::reminder_form::DAYS;
+use crate::ui::{reminder_form::DAYS, settings_view::title};
+
+const PAGES: [SettingsPage; 2] = [SettingsPage::Notifications, SettingsPage::ClaudeCode];
 
 /// A longer list of sessions is cut short until the user asks for all.
 const MAX_SESSIONS: usize = 6;
@@ -704,6 +708,20 @@ impl Workspace {
             }))
     }
 
+    fn render_settings_page(&self, page: SettingsPage, cx: &Context<Self>) -> impl IntoElement {
+        let name = title(page);
+        self.row(self.state.layout.settings_page == page, cx)
+            .id(name)
+            .debug_selector(move || format!("settings-{name}"))
+            .child(name)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.state.layout.settings_page = page;
+                this.settings
+                    .update(cx, |settings, cx| settings.show(page, cx));
+                this.save(cx);
+            }))
+    }
+
     pub(super) fn render_sidebar(&self, cx: &Context<Self>) -> impl IntoElement {
         let add = |id: &'static str, tooltip: &'static str| {
             Button::new(id)
@@ -771,6 +789,10 @@ impl Workspace {
                         .iter()
                         .map(|project| self.render_project(project, cx)),
                 ),
+            LeftTab::Settings => v_flex()
+                .gap_1()
+                .child(self.section("Settings", gpui_kit_assets::IconName::Settings, cx))
+                .children(PAGES.map(|page| self.render_settings_page(page, cx))),
             LeftTab::Reminders => v_flex()
                 .gap_1()
                 .child(

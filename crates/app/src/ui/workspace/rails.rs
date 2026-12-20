@@ -71,9 +71,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let layout = &mut self.state.layout;
+        let before = (layout.section, layout.left_tab == LeftTab::Settings);
         layout.left_tab = tab;
-        if let Some(section) = section(tab).filter(|section| *section != layout.section) {
+        if let Some(section) = section(tab) {
             layout.show(section);
+        }
+        if before != (layout.section, tab == LeftTab::Settings) {
             self.tab_changed(window, cx);
         }
     }
@@ -114,8 +117,6 @@ impl Workspace {
         };
         let bots = self.needs_you(|owner| matches!(owner, Owner::Bot(_)), cx);
         let projects = self.needs_you(|owner| matches!(owner, Owner::Project(_)), cx);
-        let settings =
-            cx.listener(|this, _: &ClickEvent, window, cx| this.edit_settings(window, cx));
         self.rail(cx)
             .debug_selector(|| "left-rail".into())
             .border_r_1()
@@ -141,14 +142,12 @@ impl Workspace {
                 false,
             ))
             .child(div().flex_1())
-            .child(rail_button(
+            .child(button(
                 "settings",
                 IconName::Settings,
                 "Settings",
+                LeftTab::Settings,
                 false,
-                false,
-                settings,
-                cx,
             ))
     }
 

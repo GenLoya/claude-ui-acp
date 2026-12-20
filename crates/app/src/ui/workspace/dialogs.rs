@@ -9,7 +9,6 @@ use crate::ui::{
     bot_form::BotForm,
     dialogs::{confirm, open_form},
     reminder_form::ReminderForm,
-    settings_form::SettingsForm,
 };
 
 impl Workspace {
@@ -231,21 +230,6 @@ impl Workspace {
         }
         self.restart_clock(window, cx);
         self.save(cx);
-    }
-
-    pub(super) fn edit_settings(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let this = cx.entity();
-        let settings = self.state.settings.clone();
-        let form = cx.new(|cx| {
-            let save = move |settings, _: &mut Window, cx: &mut gpui::App| {
-                this.update(cx, |this, cx| {
-                    this.state.settings = settings;
-                    this.save(cx);
-                });
-            };
-            SettingsForm::new(settings, save, window, cx)
-        });
-        open_form("Settings", form, window, cx);
     }
 
     /// Asks before unsaved files are lost, and then closes the window itself.

@@ -65,8 +65,12 @@ fn file_name(path: &Path) -> String {
 }
 
 impl Workspace {
+    /// The tab that shows, so none while the settings are in its place.
     pub(super) fn active_tab(&self) -> Option<&state::Tab> {
         let layout = &self.state.layout;
+        if layout.left_tab == LeftTab::Settings {
+            return None;
+        }
         layout.active_tab.and_then(|index| layout.tabs.get(index))
     }
 
@@ -322,11 +326,22 @@ impl Workspace {
         match tab.section() {
             Some(Section::Bots) => self.show_section(LeftTab::Bots, window, cx),
             Some(Section::Projects) => self.show_section(LeftTab::Projects, window, cx),
-            None => {}
+            None => self.leave_settings(),
         }
         self.state.layout.open_tab(tab);
         self.tab_changed(window, cx);
         self.save(cx);
+    }
+
+    /// A file opens in the section that was there before.
+    fn leave_settings(&mut self) {
+        let layout = &mut self.state.layout;
+        if layout.left_tab == LeftTab::Settings {
+            layout.left_tab = match layout.section {
+                Section::Bots => LeftTab::Bots,
+                Section::Projects => LeftTab::Projects,
+            };
+        }
     }
 
     pub(super) fn activate_tab(
@@ -721,9 +736,11 @@ impl Workspace {
 
     pub(super) fn render_center(&self, cx: &Context<Self>) -> impl IntoElement {
         let layout = &self.state.layout;
-        v_flex()
-            .debug_selector(|| "center".into())
-            .size_full()
+        let center = v_flex().debug_selector(|| "center".into()).size_full();
+        if layout.left_tab == LeftTab::Settings {
+            return center.child(self.settings.clone());
+        }
+        center
             .child(
                 TabBar::new("center-tabs")
                     .w_full()
