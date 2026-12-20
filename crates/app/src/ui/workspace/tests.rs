@@ -1374,9 +1374,7 @@ fn works_with_real_claude(cx: &mut TestAppContext) {
     workspace.update(cx, |this, _| this.chats.clear());
     drop(workspace);
     let mut layout = state.clone();
-    while !layout.layout.tabs.is_empty() {
-        layout.layout.close_tab(0);
-    }
+    layout.layout.retain_all_tabs(|_| false);
     layout.save(&state_path).unwrap();
     let mut app = Fixture::with(root, real(), |_, _| {}, &mut cx.cx);
     let row = format!("session-{session}");
@@ -1758,9 +1756,7 @@ impl<'a> Fixture<'a> {
         drop(workspace);
         let path = folder.path().join("state/state.json");
         let mut state = AppState::load(&path).unwrap();
-        while !state.layout.tabs.is_empty() {
-            state.layout.close_tab(0);
-        }
+        state.layout.retain_all_tabs(|_| false);
         state.save(&path).unwrap();
         (folder, cx)
     }
@@ -1931,4 +1927,68 @@ fn real_sessions_are_managed(cx: &mut TestAppContext) {
     let fork = format!("session-{fork}");
     app.wait_up_to(MINUTE, "the list", |app| app.shows(&fork));
     assert!(!app.shows(&row));
+}
+
+#[gpui::test]
+fn each_section_shows_what_it_had_open(cx: &mut TestAppContext) {
+    let with_bot = |state: &mut AppState, folder: &Path| {
+        let draft = domain::bot::BotDraft {
+            name: "Notes".into(),
+            folder: folder.into(),
+            ..Default::default()
+        };
+        state.save_bot(None, draft).unwrap();
+    };
+    let mut app = Fixture::with(folder(), FakeClaude::default(), with_bot, cx);
+    let project = app.add_project("app");
+    app.click("new-session-app");
+    app.start(0, "s1", "project");
+    app.click("new-session-app");
+    app.start(1, "s2", "project");
+    let shown = |app: &mut Fixture| {
+        let layout = app.state().layout;
+        (layout.tabs.len(), layout.active_tab)
+    };
+    let folder = |app: &mut Fixture| app.update(|this, _, _| this.active_folder());
+
+    // Nothing is open in Bots yet, and the project's sessions go on.
+    app.click("left-Bots");
+    assert_eq!((shown(&mut app), folder(&mut app)), ((0, None), None));
+    assert_eq!(app.update(|this, _, _| this.chats.len()), 2);
+
+    app.click("bot-Notes");
+    app.start(2, "b1", "bot");
+    let bot_folder = app.folder.path().to_owned();
+    app.click("left-Projects");
+    assert_eq!(shown(&mut app), (2, Some(1)));
+    assert_eq!(folder(&mut app), Some(project));
+    app.click("tab-0");
+    app.click("left-Bots");
+    assert_eq!(shown(&mut app), (1, Some(0)));
+    assert_eq!(folder(&mut app), Some(bot_folder.clone()));
+
+    // Reminders leave the center alone.
+    app.click("left-Reminders");
+    assert_eq!(shown(&mut app), (1, Some(0)));
+    app.click("left-Bots");
+
+    // The bot stays selected without its tab.
+    app.chat(2, Update::TurnEnded(TurnEnd::Done));
+    app.click("close-tab-0");
+    app.click("left-Projects");
+    assert_eq!(shown(&mut app), (2, Some(0)));
+    app.click("left-Bots");
+    assert_eq!(
+        (shown(&mut app), folder(&mut app)),
+        ((0, None), Some(bot_folder))
+    );
+
+    // A chat of the other section brings it along, and the state is saved.
+    app.toasts();
+    app.chat(0, ask_permission());
+    let target = app.toasts().remove(0).target.unwrap();
+    app.update(|this, window, cx| this.open_target(target, window, cx));
+    assert!(app.shows("add-project"));
+    assert_eq!(shown(&mut app), (2, Some(0)));
+    assert_eq!(app.saved().layout, app.state().layout);
 }

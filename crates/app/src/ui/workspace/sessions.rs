@@ -214,8 +214,8 @@ impl Workspace {
 
     fn close_chat(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let is_open = |tab: &state::Tab| matches!(tab, state::Tab::Chat { session_id, .. } if session_id == id);
-        if let Some(index) = self.state.layout.tabs.iter().position(is_open) {
-            self.state.layout.close_tab(index);
+        if self.state.layout.all_tabs().any(is_open) {
+            self.state.layout.retain_all_tabs(|tab| !is_open(tab));
             self.tab_changed(window, cx);
             self.save(cx);
         }

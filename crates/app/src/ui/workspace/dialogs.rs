@@ -59,7 +59,7 @@ impl Workspace {
     ) {
         self.collapsed.remove(&Owner::Project(path.clone()));
         self.selected = Some(path);
-        self.state.layout.left_tab = LeftTab::Projects;
+        self.show_section(LeftTab::Projects, window, cx);
         self.check_folders();
         self.update_active_project(window, cx);
         self.save(cx);
@@ -115,7 +115,10 @@ impl Workspace {
                 self.project_panels.remove(path);
                 self.selected = self.selected.take().filter(|selected| selected != path);
             }
-            Owner::Bot(id) => self.state.remove_bot(id),
+            Owner::Bot(id) => {
+                self.state.remove_bot(id);
+                self.selected_bot = self.selected_bot.take().filter(|selected| selected != id);
+            }
         }
         self.tab_changed(window, cx);
         self.save(cx);

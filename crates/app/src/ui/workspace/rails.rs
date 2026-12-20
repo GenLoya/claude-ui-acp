@@ -15,7 +15,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
-use super::Workspace;
+use super::{Workspace, section};
 
 pub(super) const RAIL_WIDTH: f32 = 44.;
 
@@ -56,11 +56,26 @@ fn rail_button(
 
 impl Workspace {
     /// A click on the icon of what already shows hides its panel.
-    fn choose_left(&mut self, tab: LeftTab, cx: &mut Context<Self>) {
+    fn choose_left(&mut self, tab: LeftTab, window: &mut Window, cx: &mut Context<Self>) {
         let layout = &mut self.state.layout;
         layout.left_visible = !layout.left_visible || layout.left_tab != tab;
-        layout.left_tab = tab;
+        self.show_section(tab, window, cx);
         self.save(cx);
+    }
+
+    /// Shows a section of the sidebar, with the tabs that it had.
+    pub(super) fn show_section(
+        &mut self,
+        tab: LeftTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let layout = &mut self.state.layout;
+        layout.left_tab = tab;
+        if let Some(section) = section(tab).filter(|section| *section != layout.section) {
+            layout.show(section);
+            self.tab_changed(window, cx);
+        }
     }
 
     fn choose_right(&mut self, tab: RightTab, cx: &mut Context<Self>) {
@@ -92,7 +107,9 @@ impl Workspace {
         let layout = &self.state.layout;
         let button = |id, icon, tooltip, tab: LeftTab, marked| {
             let selected = layout.left_visible && layout.left_tab == tab;
-            let choose = cx.listener(move |this, _: &ClickEvent, _, cx| this.choose_left(tab, cx));
+            let choose = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.choose_left(tab, window, cx);
+            });
             rail_button(id, icon, tooltip, selected, marked, choose, cx)
         };
         let bots = self.needs_you(|owner| matches!(owner, Owner::Bot(_)), cx);

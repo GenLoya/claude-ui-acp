@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use domain::state::{self, RightTab};
+use domain::state::{self, Owner, RightTab, Section};
 use futures::StreamExt as _;
 use gpui::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -41,7 +41,10 @@ impl Workspace {
             Some(state::Tab::File { project, .. } | state::Tab::Diff { project, .. }) => {
                 Some(project.clone())
             }
-            None => self.selected.clone(),
+            None => match self.state.layout.section {
+                Section::Projects => self.selected.clone(),
+                Section::Bots => self.folder(&Owner::Bot(self.selected_bot.clone()?)),
+            },
         }
     }
 

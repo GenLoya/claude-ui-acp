@@ -31,7 +31,7 @@ impl AppState {
     pub fn remove_project(&mut self, path: &Path) {
         self.projects.retain(|project| project.path != path);
         let owner = Owner::Project(path.to_owned());
-        self.layout.retain_tabs(|tab| match tab {
+        self.layout.retain_all_tabs(|tab| match tab {
             Tab::Chat { owner: of, .. } => *of != owner,
             Tab::File { project, .. } | Tab::Diff { project, .. } => project != path,
         });

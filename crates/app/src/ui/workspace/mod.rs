@@ -18,7 +18,7 @@ use std::{
 use domain::{
     attention::Unseen,
     options::SessionOption,
-    state::{self, AppState, Owner},
+    state::{self, AppState, LeftTab, Owner, Section},
     usage::UsageWindow,
 };
 use gpui::{
@@ -89,6 +89,16 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// The section of the center that goes with a sidebar. Reminders open nothing
+/// there, so they leave it as it is.
+fn section(tab: LeftTab) -> Option<Section> {
+    match tab {
+        LeftTab::Bots => Some(Section::Bots),
+        LeftTab::Projects => Some(Section::Projects),
+        LeftTab::Reminders => None,
+    }
+}
+
 /// What the window needs from outside.
 pub struct Services {
     pub claude: Rc<dyn Claude>,
@@ -137,6 +147,8 @@ pub struct Workspace {
     models: Option<SessionOption>,
     /// The project whose panels show while no tab is open.
     selected: Option<PathBuf>,
+    /// The bot that is open in the Bots section, also without a tab.
+    selected_bot: Option<String>,
     /// The projects whose sessions are hidden.
     collapsed: HashSet<Owner>,
     /// The projects and bots that show every session.
@@ -163,7 +175,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        state.layout.sort_tabs();
         state.layout.drop_lost_tabs(|path| path.is_file());
+        if let Some(section) = section(state.layout.left_tab) {
+            state.layout.show(section);
+        }
         let focus = cx.focus_handle();
         // Key bindings only reach the workspace while focus is inside it.
         window.focus(&focus, cx);
@@ -189,6 +205,7 @@ impl Workspace {
             usage: Vec::new(),
             models: None,
             selected: None,
+            selected_bot: None,
             collapsed: HashSet::new(),
             unfolded: HashSet::new(),
             missing_folders: HashSet::new(),

@@ -6,7 +6,7 @@ use chrono::{DateTime, Local, Utc};
 use domain::{
     attention::Unseen,
     chat::SessionState,
-    state::{self, Bot, Layout, LeftTab, Owner, Project, Reminder, Schedule},
+    state::{self, Bot, Layout, LeftTab, Owner, Project, Reminder, Schedule, Section},
 };
 use gpui::{
     AnyElement, App, Context, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -523,9 +523,14 @@ impl Workspace {
             let state = chat.session.read(cx).chat().state();
             (state != SessionState::Idle).then(|| state_icon(state, chat.unseen, cx))
         });
-        let active = matches!(
-            self.active_tab(), Some(state::Tab::Chat { owner: of, .. }) if *of == owner
-        );
+        // Also while a file of the bot shows, or nothing.
+        let active = match self.active_tab() {
+            Some(state::Tab::Chat { owner: of, .. }) => *of == owner,
+            _ => {
+                self.state.layout.section == Section::Bots
+                    && self.selected_bot.as_ref() == Some(&bot.id)
+            }
+        };
         let (id, name) = (bot.id.clone(), bot.name.clone());
         let older: Vec<_> = rows
             .into_iter()

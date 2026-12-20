@@ -27,6 +27,21 @@ The left icons SHALL be Bots, Projects and Reminders, with Settings at the botto
 - **WHEN** the user toggles the left sidebar or the right panel
 - **THEN** that panel hides or shows and the center area resizes to fill the space
 
+### Requirement: Tabs of each section
+The Bots and Projects sections SHALL each have their own tabs, active tab and selected bot or project. Choosing one of these sections SHALL show the center area and the right panel as they were in it. The Reminders section SHALL leave them as they are.
+
+#### Scenario: Switch between sections
+- **WHEN** the user has a bot's chat open, chooses Projects, and then chooses Bots again
+- **THEN** Projects shows its own tabs, and Bots shows the bot's chat again
+
+#### Scenario: Section without tabs
+- **WHEN** the user chooses a section that has no open tab
+- **THEN** the center area shows no tab, and the tabs of the other section stay open in it
+
+#### Scenario: Open from elsewhere
+- **WHEN** the user clicks the notification of a chat that belongs to the other section
+- **THEN** that section shows with the chat active
+
 ### Requirement: Center tabs
 The center area SHALL host tabs of two kinds, agent chats and files, which the user can activate, reorder and close.
 
@@ -35,7 +50,7 @@ The center area SHALL host tabs of two kinds, agent chats and files, which the u
 - **THEN** the tab closes and the session keeps running, still listed in the sidebar so it can be reopened
 
 ### Requirement: Persisted app state
-The app SHALL save projects, bots, scheduled reminders, panel visibility, sections and sizes, and open tabs to a local state store, and SHALL restore them on the next launch.
+The app SHALL save projects, bots, scheduled reminders, panel visibility, sections and sizes, and the open tabs of each section to a local state store, and SHALL restore them on the next launch.
 
 #### Scenario: Restart restores layout
 - **WHEN** the user quits with two file tabs and one chat tab open and relaunches

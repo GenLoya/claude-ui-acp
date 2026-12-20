@@ -137,9 +137,22 @@ pub struct Layout {
     pub right_width: f32,
     pub left_tab: LeftTab,
     pub right_tab: RightTab,
+    /// Whose tabs are in `tabs`. Each section has its own.
+    pub section: Section,
     pub tabs: Vec<Tab>,
     /// Index into `tabs`.
     pub active_tab: Option<usize>,
+    /// The tabs of the other section, and its active one.
+    pub hidden_tabs: Vec<Tab>,
+    pub hidden_active_tab: Option<usize>,
+}
+
+/// What the center shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Section {
+    Bots,
+    Projects,
 }
 
 impl Default for Layout {
@@ -151,8 +164,11 @@ impl Default for Layout {
             right_width: 380.0,
             left_tab: LeftTab::Projects,
             right_tab: RightTab::Git,
+            section: Section::Projects,
             tabs: Vec::new(),
             active_tab: None,
+            hidden_tabs: Vec::new(),
+            hidden_active_tab: None,
         }
     }
 }
@@ -196,7 +212,77 @@ pub enum Tab {
 /// Claude Code's own ids are UUIDs.
 const UNSTARTED: &str = "new-";
 
+impl Tab {
+    /// The section that a chat belongs to. Files and diffs go with any.
+    pub fn section(&self) -> Option<Section> {
+        match self {
+            Self::Chat {
+                owner: Owner::Bot(_),
+                ..
+            } => Some(Section::Bots),
+            Self::Chat {
+                owner: Owner::Project(_),
+                ..
+            } => Some(Section::Projects),
+            Self::File { .. } | Self::Diff { .. } => None,
+        }
+    }
+}
+
 impl Layout {
+    /// Brings back the tabs of `section`, as they were.
+    pub fn show(&mut self, section: Section) {
+        if self.section != section {
+            self.swap();
+        }
+    }
+
+    fn swap(&mut self) {
+        self.section = match self.section {
+            Section::Bots => Section::Projects,
+            Section::Projects => Section::Bots,
+        };
+        std::mem::swap(&mut self.tabs, &mut self.hidden_tabs);
+        std::mem::swap(&mut self.active_tab, &mut self.hidden_active_tab);
+    }
+
+    /// The tabs of both sections.
+    pub fn all_tabs(&self) -> impl Iterator<Item = &Tab> {
+        self.tabs.iter().chain(&self.hidden_tabs)
+    }
+
+    /// Puts each chat in its own section. Older versions kept all of them together.
+    pub fn sort_tabs(&mut self) {
+        for _ in 0..2 {
+            let section = self.section;
+            let strays = |tab: &Tab| tab.section().is_some_and(|of| of != section);
+            let moved: Vec<_> = self
+                .tabs
+                .iter()
+                .filter(|tab| strays(tab))
+                .cloned()
+                .collect();
+            let active = self.active_tab.and_then(|index| self.tabs.get(index));
+            let active = active.filter(|tab| strays(tab)).cloned();
+            self.retain_tabs(|tab| !strays(tab));
+            self.swap();
+            for tab in moved {
+                if !self.tabs.contains(&tab) {
+                    self.tabs.push(tab);
+                }
+            }
+            if let Some(index) = self
+                .tabs
+                .iter()
+                .position(|tab| Some(tab) == active.as_ref())
+            {
+                self.active_tab = Some(index);
+            } else if self.active_tab.is_none() && !self.tabs.is_empty() {
+                self.active_tab = Some(0);
+            }
+        }
+    }
+
     /// Activates `tab`, adding it at the end unless it is already open.
     pub fn open_tab(&mut self, tab: Tab) {
         let index = self
@@ -246,7 +332,7 @@ impl Layout {
     /// Drops the tabs that a restart cannot bring back: files that `exists`
     /// rejects, and chats without a message, which Claude Code does not keep.
     pub fn drop_lost_tabs(&mut self, exists: impl Fn(&Path) -> bool) {
-        self.retain_tabs(|tab| match tab {
+        self.retain_all_tabs(|tab| match tab {
             Tab::File { path, .. } => exists(path),
             Tab::Chat { session_id, .. } => !Self::is_unstarted(session_id),
             Tab::Diff { .. } => true,
@@ -264,7 +350,7 @@ impl Layout {
 
     /// Gives the tab of an unstarted chat its real session id.
     pub fn chat_started(&mut self, unstarted: &str, id: &str) {
-        for tab in &mut self.tabs {
+        for tab in self.tabs.iter_mut().chain(&mut self.hidden_tabs) {
             if let Tab::Chat { session_id, .. } = tab
                 && session_id == unstarted
             {
@@ -273,8 +359,16 @@ impl Layout {
         }
     }
 
+    /// Closes the tabs of both sections that `keep` rejects.
+    pub fn retain_all_tabs(&mut self, mut keep: impl FnMut(&Tab) -> bool) {
+        for _ in 0..2 {
+            self.retain_tabs(&mut keep);
+            self.swap();
+        }
+    }
+
     /// Keeps the active tab active, or else activates the one that takes its place.
-    pub(crate) fn retain_tabs(&mut self, mut keep: impl FnMut(&Tab) -> bool) {
+    fn retain_tabs(&mut self, mut keep: impl FnMut(&Tab) -> bool) {
         let active = self.active_tab;
         let mut kept_before_active = 0;
         let mut index = 0;
@@ -622,5 +716,46 @@ mod tests {
         let mut on_missing = layout(tabs, 3);
         on_missing.drop_lost_tabs(exists);
         assert_eq!(on_missing.active_tab, Some(1));
+    }
+
+    #[test]
+    fn each_section_has_its_own_tabs() {
+        let chat = |owner: &Owner, id: &str| Tab::Chat {
+            owner: owner.clone(),
+            session_id: id.into(),
+        };
+        let (bot, project) = (Owner::Bot("b".into()), Owner::Project("/p".into()));
+        let file = Tab::File {
+            project: "/p".into(),
+            path: "/p/a".into(),
+        };
+        // An older version had them together.
+        let mut layout = Layout {
+            tabs: vec![chat(&project, "1"), chat(&bot, "2"), file.clone()],
+            active_tab: Some(1),
+            ..Layout::default()
+        };
+        layout.sort_tabs();
+        assert_eq!(layout.tabs, [chat(&project, "1"), file]);
+        assert_eq!(layout.active_tab, Some(1));
+        let sorted = layout.clone();
+        layout.sort_tabs();
+        assert_eq!(layout, sorted);
+
+        layout.show(Section::Bots);
+        assert_eq!(layout.tabs, [chat(&bot, "2")]);
+        layout.close_tab(0);
+        layout.show(Section::Projects);
+        assert_eq!((layout.tabs.len(), layout.active_tab), (2, Some(1)));
+        layout.show(Section::Bots);
+        assert_eq!((layout.tabs.len(), layout.active_tab), (0, None));
+
+        layout.chat_started("1", "real");
+        assert!(layout.all_tabs().any(|tab| *tab == chat(&project, "real")));
+        layout.retain_all_tabs(|tab| tab.section().is_none());
+        assert_eq!(
+            (layout.section, layout.hidden_tabs.len()),
+            (Section::Bots, 1)
+        );
     }
 }

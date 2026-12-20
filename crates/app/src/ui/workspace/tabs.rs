@@ -6,7 +6,7 @@ use domain::{
     attention::Unseen,
     chat::SessionState,
     options::OptionKind,
-    state::{self, Layout, Owner},
+    state::{self, Layout, LeftTab, Owner, Section},
 };
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -318,6 +318,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A chat shows in its own section, with the sidebar that lists it.
+        match tab.section() {
+            Some(Section::Bots) => self.show_section(LeftTab::Bots, window, cx),
+            Some(Section::Projects) => self.show_section(LeftTab::Projects, window, cx),
+            None => {}
+        }
         self.state.layout.open_tab(tab);
         self.tab_changed(window, cx);
         self.save(cx);
@@ -338,6 +344,7 @@ impl Workspace {
     /// puts the focus in the active tab.
     pub(super) fn tab_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.drop_closed(cx);
+        self.remember_selection();
         match self.active_tab().cloned() {
             Some(state::Tab::Chat { owner, session_id }) => {
                 if self.chat(&session_id).is_none() {
@@ -380,6 +387,27 @@ impl Workspace {
         cx.notify();
     }
 
+    /// What the active tab belongs to stays selected when the tab closes.
+    fn remember_selection(&mut self) {
+        let owner = match self.active_tab() {
+            Some(state::Tab::Chat { owner, .. }) => owner.clone(),
+            Some(state::Tab::File { project, .. } | state::Tab::Diff { project, .. }) => {
+                Owner::Project(project.clone())
+            }
+            None => return,
+        };
+        match owner {
+            Owner::Bot(id) => self.selected_bot = Some(id),
+            Owner::Project(path) if self.state.projects.iter().any(|it| it.path == path) => {
+                // A bot can work in the folder of a project.
+                if self.state.layout.section == Section::Projects {
+                    self.selected = Some(path);
+                }
+            }
+            Owner::Project(_) => {}
+        }
+    }
+
     fn drop_closed(&mut self, cx: &Context<Self>) {
         // A session that stops stays in the list.
         for session in self
@@ -390,7 +418,8 @@ impl Workspace {
         {
             self.remember(&session, cx);
         }
-        let tabs = &self.state.layout.tabs;
+        // The other section keeps what its tabs show.
+        let tabs: Vec<_> = self.state.layout.all_tabs().collect();
         self.files.retain(|path, _| {
             tabs.iter()
                 .any(|tab| matches!(tab, state::Tab::File { path: open, .. } if open == path))
@@ -401,7 +430,7 @@ impl Workspace {
                 path: path.clone(),
                 staged: *staged,
             };
-            tabs.contains(&tab)
+            tabs.contains(&&tab)
         });
         // Dropping a session stops its adapter. One that still works goes on
         // without a tab, and the others can be resumed.
@@ -461,7 +490,9 @@ impl Workspace {
             state::Tab::File { path, .. } => self.files.get(path).map(|file| file.view.clone()),
             state::Tab::Chat { .. } | state::Tab::Diff { .. } => None,
         };
-        let Some(file) = file.filter(|file| file.read(cx).is_unsaved()) else {
+        // A file that the other section also has open loses nothing.
+        let elsewhere = self.state.layout.hidden_tabs.contains(&tab);
+        let Some(file) = file.filter(|file| file.read(cx).is_unsaved() && !elsewhere) else {
             return self.close_tab(&tab, window, cx);
         };
         let this = cx.entity();
@@ -671,10 +702,12 @@ impl Workspace {
             None => None,
         };
         view.unwrap_or_else(|| {
-            let text = if self.state.projects.is_empty() {
-                "Add a project to get started"
-            } else {
-                "Open a session, or start a new one"
+            let state = &self.state;
+            let text = match state.layout.section {
+                Section::Bots if state.bots.is_empty() => "Add a bot to get started",
+                Section::Bots => "Open a bot to chat with it",
+                Section::Projects if state.projects.is_empty() => "Add a project to get started",
+                Section::Projects => "Open a session, or start a new one",
             };
             v_flex()
                 .size_full()

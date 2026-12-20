@@ -120,7 +120,7 @@ impl AppState {
         self.bots.retain(|bot| bot.id != id);
         let owner = Owner::Bot(id.to_owned());
         self.layout
-            .retain_tabs(|tab| !matches!(tab, Tab::Chat { owner: of, .. } if *of == owner));
+            .retain_all_tabs(|tab| !matches!(tab, Tab::Chat { owner: of, .. } if *of == owner));
         self.unlink_reminders(&owner);
     }
 }
