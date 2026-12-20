@@ -37,21 +37,25 @@ pub(super) struct SessionRow {
     unseen: Unseen,
 }
 
-/// The sign of a session's state. An idle session has none.
+/// The sign of a session's state.
 pub(super) fn state_icon(
     state: SessionState,
     unseen: Unseen,
     cx: &App,
-) -> Option<(&'static str, AnyElement)> {
-    let icon = |name, color| {
+) -> (&'static str, AnyElement) {
+    let icon = |name: IconName, color| {
         Icon::new(name)
             .xsmall()
             .text_color(color)
             .into_any_element()
     };
     let theme = cx.theme();
-    Some(match state {
-        SessionState::Idle => return None,
+    match state {
+        SessionState::Idle => {
+            let chat = Icon::new(gpui_kit_assets::IconName::MessageSquare);
+            let chat = chat.xsmall().text_color(theme.muted_foreground);
+            ("idle", chat.into_any_element())
+        }
         SessionState::Working => ("working", Spinner::new().xsmall().into_any_element()),
         SessionState::NeedsYou => ("needs-you", icon(IconName::CircleAlert, theme.warning)),
         SessionState::Done if unseen.get().is_some() => {
@@ -59,7 +63,7 @@ pub(super) fn state_icon(
         }
         SessionState::Done => ("done", icon(IconName::Check, theme.muted_foreground)),
         SessionState::Failed => ("failed", icon(IconName::CircleX, theme.danger)),
-    })
+    }
 }
 
 fn ago(then: DateTime<Utc>, now: DateTime<Utc>) -> String {
@@ -199,12 +203,12 @@ impl Workspace {
         )
     }
 
-    fn section(&self, title: &'static str, icon: Option<IconName>, cx: &Context<Self>) -> Div {
+    fn section(&self, title: &'static str, icon: IconName, cx: &Context<Self>) -> Div {
         h_flex()
             .gap_2()
             .text_xs()
             .text_color(cx.theme().muted_foreground)
-            .children(icon.map(|icon| Icon::new(icon).xsmall()))
+            .child(Icon::new(icon).xsmall())
             .child(div().flex_1().child(title))
     }
 
@@ -241,17 +245,16 @@ impl Workspace {
             .children(rows.into_iter().take(shown).map(|row| {
                 let (owner, id) = (owner.clone(), row.id.clone());
                 let selector = format!("session-{}", row.id);
-                let sign = state_icon(row.state, row.unseen, cx).map(|(name, icon)| {
-                    let selector = format!("{name}-{}", row.id);
-                    div()
-                        .flex_none()
-                        .debug_selector(move || selector)
-                        .child(icon)
-                });
+                let (name, icon) = state_icon(row.state, row.unseen, cx);
+                let sign_selector = format!("{name}-{}", row.id);
+                let sign = div()
+                    .flex_none()
+                    .debug_selector(move || sign_selector)
+                    .child(icon);
                 self.row(self.is_active(&row.id), cx)
                     .id(SharedString::from(selector.clone()))
                     .debug_selector(move || selector)
-                    .children(sign)
+                    .child(sign)
                     .child(
                         div()
                             .flex_1()
@@ -479,8 +482,11 @@ impl Workspace {
             })
             .unwrap_or_else(|| bot.role_excerpt())
             .to_owned();
-        let sign =
-            chat.and_then(|chat| state_icon(chat.session.read(cx).chat().state(), chat.unseen, cx));
+        // A bot has its avatar, so only a state worth telling adds a sign.
+        let sign = chat.and_then(|chat| {
+            let state = chat.session.read(cx).chat().state();
+            (state != SessionState::Idle).then(|| state_icon(state, chat.unseen, cx))
+        });
         let active = matches!(
             self.active_tab(), Some(state::Tab::Chat { owner: of, .. }) if *of == owner
         );
@@ -682,7 +688,7 @@ impl Workspace {
             .child(
                 v_flex()
                     .gap_1()
-                    .child(self.section("Bots", Some(IconName::Bot), cx).child(shown(
+                    .child(self.section("Bots", IconName::Bot, cx).child(shown(
                         "add-bot",
                         add("add-bot", "New bot").on_click(
                             cx.listener(|this, _, window, cx| this.edit_bot(None, window, cx)),
@@ -697,7 +703,7 @@ impl Workspace {
                 v_flex()
                     .gap_1()
                     .child(
-                        self.section("Projects", Some(IconName::Folder), cx)
+                        self.section("Projects", IconName::Folder, cx)
                             .when(needs_you > 0, |header| {
                                 header.child(
                                     div()
@@ -731,7 +737,7 @@ impl Workspace {
             .child(
                 v_flex()
                     .gap_1()
-                    .child(self.section("Reminders", None, cx).child(shown(
+                    .child(self.section("Reminders", IconName::Bell, cx).child(shown(
                         "add-reminder",
                         add("add-reminder", "New reminder").on_click(
                             cx.listener(|this, _, window, cx| this.edit_reminder(None, window, cx)),

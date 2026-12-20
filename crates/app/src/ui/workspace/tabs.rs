@@ -553,9 +553,12 @@ impl Workspace {
     fn render_tab_sign(&self, tab: &state::Tab, cx: &App) -> Option<(&'static str, AnyElement)> {
         match tab {
             state::Tab::Chat { session_id, .. } => {
-                let chat = self.chat(session_id)?;
+                // A restored tab has no session until it is opened.
+                let Some(chat) = self.chat(session_id) else {
+                    return Some(state_icon(SessionState::Idle, Unseen::default(), cx));
+                };
                 let session = chat.session.read(cx).chat();
-                let (name, icon) = state_icon(session.state(), chat.unseen, cx)?;
+                let (name, icon) = state_icon(session.state(), chat.unseen, cx);
                 let subagents = session.running_subagents();
                 let sign = h_flex().gap_1().child(icon).when(subagents > 0, |sign| {
                     sign.child(

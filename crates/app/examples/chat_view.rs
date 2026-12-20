@@ -24,7 +24,7 @@ fn main() {
     let folder = std::path::absolute(folder).expect("the folder has a full path");
 
     gpui_platform::application()
-        .with_assets(gpui_kit_assets::Assets)
+        .with_assets(claude_ui::assets::Assets)
         .run(move |cx| {
             gpui_component::init(cx);
             Theme::change(ThemeMode::Dark, None, cx);

@@ -6,6 +6,7 @@ use gpui_component::{Root, Theme, ThemeMode};
 
 use claude_ui::{
     adapters::notifier::DesktopNotifier,
+    assets::Assets,
     claude::AcpClaude,
     ui::workspace::{self, Services, Workspace},
 };
@@ -23,7 +24,7 @@ fn main() {
     let notice = notice.map(|error| SharedString::from(error.to_string()));
 
     gpui_platform::application()
-        .with_assets(gpui_kit_assets::Assets)
+        .with_assets(Assets)
         .run(move |cx| {
             gpui_component::init(cx);
             Theme::change(ThemeMode::Dark, None, cx);

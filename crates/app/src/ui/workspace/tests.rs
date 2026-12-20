@@ -423,7 +423,7 @@ fn a_session_tab_shows_its_state(cx: &mut TestAppContext) {
     let project = app.add_project("app");
     app.click("new-session-app");
     assert_eq!(app.claude.opened.borrow()[0].cwd, project);
-    assert!(app.shows("tab-0") && !app.shows("working-0"));
+    assert!(app.shows("idle-0") && !app.shows("working-0"));
     // A chat without a message would be lost, so a restart does not bring it back.
     let mut saved = app.saved().layout;
     saved.drop_lost_tabs(|_| true);
@@ -545,6 +545,7 @@ fn lists_sessions_and_reopens_past_ones(cx: &mut TestAppContext) {
     let top = |app: &mut Fixture, id: &str| app.cx.debug_bounds(leak(id)).unwrap().top();
     assert!(top(&mut app, "session-p8") < top(&mut app, "session-p7"));
     assert!(!app.shows("session-p1"));
+    assert!(app.shows("idle-p8") && app.shows("idle-p7"));
 
     app.click("session-p7");
     let start = app.claude.opened.borrow()[0].start.clone();
