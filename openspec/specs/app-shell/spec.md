@@ -43,18 +43,18 @@ The Bots and Projects sections SHALL each have their own tabs, active tab and se
 - **THEN** that section shows with the chat active
 
 ### Requirement: Settings section
-The Settings icon SHALL show the settings like a section: the sidebar lists their pages, and the center area shows the chosen page in place of the tabs. Each change SHALL apply at once. Choosing another section SHALL show its tabs as they were.
+The Settings icon SHALL show the settings like a section: the sidebar lists their pages, and the center area shows the chosen page in place of the tabs. The right panel and its icons SHALL be hidden meanwhile. Each change SHALL apply at once. Choosing another section SHALL show its tabs as they were.
 
 #### Scenario: Look at the settings and go back
 - **WHEN** the user has a chat open, chooses Settings, and then chooses Projects
-- **THEN** the chat shows again, and its session was not interrupted
+- **THEN** the chat and the right panel show again, and its session was not interrupted
 
 #### Scenario: Change a setting
 - **WHEN** the user turns off a kind of notification
 - **THEN** it is saved without another step
 
 #### Scenario: Open a file from the settings
-- **WHEN** the user opens a file in the right panel while the settings show
+- **WHEN** the user opens a file with quick open while the settings show
 - **THEN** the section from before shows, with the file in a tab
 
 ### Requirement: Center tabs

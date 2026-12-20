@@ -321,19 +321,31 @@ impl Workspace {
         self.save(cx);
     }
 
+    /// The settings belong to no project, so nothing shows on their right.
+    fn has_right_side(&self) -> bool {
+        self.state.layout.left_tab != LeftTab::Settings
+    }
+
     fn toggle_right(&mut self, cx: &mut Context<Self>) {
+        if !self.has_right_side() {
+            return;
+        }
         self.state.layout.right_visible = !self.state.layout.right_visible;
         self.save(cx);
     }
 
     fn panels_resized(&mut self, cx: &mut Context<Self>) {
         let sizes = self.panels.read(cx).sizes().clone();
+        let has_right_side = self.has_right_side();
         let layout = &mut self.state.layout;
         // A hidden panel keeps the width it had.
         if let Some(width) = sizes.get(LEFT).filter(|_| layout.left_visible) {
             layout.left_width = f32::from(*width);
         }
-        if let Some(width) = sizes.get(RIGHT).filter(|_| layout.right_visible) {
+        if let Some(width) = sizes
+            .get(RIGHT)
+            .filter(|_| layout.right_visible && has_right_side)
+        {
             layout.right_width = f32::from(*width);
         }
         self.save(cx);
@@ -360,7 +372,7 @@ impl Render for Workspace {
             )
             .child(
                 resizable_panel()
-                    .visible(layout.right_visible)
+                    .visible(layout.right_visible && self.has_right_side())
                     .size(px(layout.right_width))
                     .size_range(px(240.)..px(800.))
                     .fixed()
@@ -403,7 +415,7 @@ impl Render for Workspace {
                     .min_h_0()
                     .child(self.render_left_rail(cx))
                     .child(div().flex_1().min_w_0().h_full().child(panels))
-                    .child(self.render_right_rail(cx)),
+                    .children(self.has_right_side().then(|| self.render_right_rail(cx))),
             )
             .child(self.render_status_bar(cx))
             .children(self.quick_open.as_ref().map(|(view, _)| {

@@ -2021,11 +2021,19 @@ fn the_settings_take_the_place_of_the_tabs(cx: &mut TestAppContext) {
     app.click("left-Projects");
     assert!(app.shows("tab-0") && !app.shows("settings-view"));
 
-    // The page is still there, and a file opens in the section from before.
+    // The page is still there, and nothing of a project shows next to it.
+    let right = app.width("right-panel");
+    assert!(right.is_some() && app.shows("right-rail"));
     app.click("settings");
     assert!(app.shows("field-Adapter"));
-    app.click("right-Files");
-    app.wait_for("the tree", |app| app.shows("tree-a.txt"));
-    app.click("tree-a.txt");
+    assert!(!app.shows("right-panel") && !app.shows("right-rail"));
+    app.keys(secondary!("alt-b"));
+
+    // A file opens in the section from before, with the panel as it was.
+    app.keys(secondary!("p"));
+    app.cx.simulate_input("a.txt");
+    app.settle();
+    app.keys("enter");
     assert!(app.shows("tab-1") && app.shows("add-project"));
+    assert_eq!(app.width("right-panel"), right);
 }
