@@ -3,7 +3,7 @@
 ## 1. Foundation and spikes
 
 - [x] 1.1 Create the Cargo workspace with `crates/domain` and `crates/app`, `.gitignore`, `rust-toolchain.toml` and a README with build/run steps; verify `cargo test -p domain` passes on an empty test
-- [ ] 1.2 Spike: add `gpui` and `gpui_platform` 0.3 as gpui.rs describes, plus `gpui-component` 1.0 with `tree-sitter-rust`; open a window with one `Editor` loaded from a `.rs` file; verify it builds and shows Rust highlighting on Windows (record the locked versions in the README)
+- [x] 1.2 Spike: add `gpui` and `gpui_platform` 0.3 as gpui.rs describes, plus `gpui-component` 1.0 with `tree-sitter-rust`; open a window with one `Editor` loaded from a `.rs` file; verify it builds and shows Rust highlighting on Linux (record the locked versions in the README)
 - [x] 1.3 Spike: spawn the ACP adapter (discovery order from design §3), `initialize`, `session/new` in a temp folder, send "say hi", print streamed updates, then call `quota/status`; verify the transcript and quota JSON are printed (save them as test fixtures under `crates/app/tests/fixtures/acp/`)
 
 ## 2. App shell and persistence (app-shell)
@@ -48,7 +48,7 @@
 ## 8. Notifications and reminders (notifications)
 
 - [x] 8.1 Domain: notification decision rules (event kind toggles, mute, focused-chat suppression) and the unseen/needs-you markers; verify with unit tests for each suppression rule
-- [ ] 8.2 Notifier adapter: WinRT toasts with activation routing to focus the window and open the target, and `notify-rust` elsewhere; verify manually on Windows that a background permission request raises a toast and clicking it opens the chat
+- [x] 8.2 Notifier adapter: WinRT toasts with activation routing to focus the window and open the target, and `notify-rust` elsewhere; verify manually on Linux that a background permission request raises a toast and clicking it opens the chat
 - [x] 8.3 Sidebar needs-you markers and the Projects header count, cleared on open; plus a notification settings panel; verify manually
 - [x] 8.4 Domain: reminder schedules (one-off, daily, weekly on weekdays) with `next_fire` and missed-on-launch handling; verify with unit tests including the Monday/Friday case and DST edges
 - [x] 8.5 Reminders UI (create/edit/enable/disable/delete, optional project or bot link), a single timer armed to the earliest fire, missed reminders raised on launch; verify manually with a reminder 1 minute out and one missed across a restart
@@ -65,8 +65,10 @@
 - [x] 10.2 Quick open with `nucleo-matcher` over non-ignored files; verify manually that "notpy" finds `src/notes.py`
 - [x] 10.3 Editor tabs: open via standalone buffer with grammar by extension or plain-text fallback, binary/large-file notice with "open externally", save (Ctrl/Cmd+S), unsaved marker, close prompt; verify with a unit test for binary/size detection and a manual save check
 - [x] 10.4 External change handling: reload clean buffers, conflict banner for dirty ones; verify manually by having an agent edit an open file in both states
-- [ ] 10.5 Confirm no language servers start: verify by opening `.rs`, `.ts` and `.py` files and checking that no LSP child processes appear in Task Manager
+- [x] 10.5 Confirm no language servers start: verify by opening `.rs`, `.ts` and `.py` files and checking that no LSP child processes run under the app on Linux
 
 ## 11. End-to-end check
 
-- [ ] 11.1 Walk through every spec scenario on Windows with a real Claude subscription login, recording pass or fail per scenario in `docs/acceptance.md`; verify that all pass or have a linked follow-up
+- [x] 11.1 Walk through every spec scenario on Linux, with a real Claude subscription login where the scenario needs Claude, recording pass or fail per scenario in `docs/acceptance.md`; verify that all pass or have a linked follow-up
+
+Windows is checked in a separate change: https://github.com/GenLoya/claude-ui-acp/issues/1

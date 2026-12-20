@@ -703,7 +703,7 @@ impl Workspace {
                                         .px_2()
                                         .rounded_full()
                                         .bg(cx.theme().warning)
-                                        .text_color(cx.theme().warning_foreground)
+                                        .text_color(cx.theme().background)
                                         .child(needs_you.to_string()),
                                 )
                             })

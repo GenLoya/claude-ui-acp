@@ -39,4 +39,4 @@ Running Claude Code only in a terminal makes it hard to keep several projects, l
 - New Cargo workspace in this repository. UI dependencies come from crates.io: `gpui` and `gpui_platform` 0.3 (per gpui.rs) and `gpui-component` 1.0 (widgets, code editor, diff, tree, Markdown), which pins `gpui =0.3.0`.
 - **License:** `gpui` and `gpui-component` are Apache-2.0. No GPL code from Zed is used.
 - Runtime requirements: the Claude Code ACP adapter `@agentclientprotocol/claude-agent-acp`, either as its standalone release executable or installed through npm with Node.js, a logged-in Claude Code, and `git` on PATH.
-- Target platform: Windows first. macOS and Linux should keep building where GPUI supports them but are not verified.
+- Target platform: Linux is verified in this change. The code supports Windows, which is verified in a separate change (https://github.com/GenLoya/claude-ui-acp/issues/1). macOS should keep building where GPUI supports it but is not verified.

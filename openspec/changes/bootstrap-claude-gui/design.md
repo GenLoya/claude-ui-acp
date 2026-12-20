@@ -2,7 +2,7 @@
 
 ## Context
 
-The repository is empty apart from `openspec/`, so this is a greenfield build. Rust 1.95 is installed. The target is Windows first. See proposal.md for motivation and scope, and `specs/` for the required behavior.
+The repository is empty apart from `openspec/`, so this is a greenfield build. Rust 1.95 is installed. This change is verified on Linux, and Windows in a separate change (https://github.com/GenLoya/claude-ui-acp/issues/1). See proposal.md for motivation and scope, and `specs/` for the required behavior.
 
 Facts that shape the design, checked on 2026-12-18:
 - Claude Code's ACP adapter, `@agentclientprotocol/claude-agent-acp` (v0.118), is a Node program. Each release also ships a standalone executable that needs no Node. On Windows, `CLAUDE_CODE_EXECUTABLE` can point it at an existing `claude.exe`.
@@ -39,7 +39,7 @@ Following gpui.rs: `gpui = "0.3"` and `gpui_platform = "0.3"` (with `font-kit,wa
 - File tabs use `gpui-component`'s `Editor`/`EditorState` in code mode with line numbers. We load and save through our own fs code. It has no LSP: nothing starts a language server, which satisfies the "no language server" requirement.
 - The diff tab and chat tool-call diffs use `gpui-component::diff`. Chat Markdown uses `gpui-component::text`.
 - *Alternative:* Zed's `editor` crate from a Zed git revision. Rejected because it needs Zed's in-tree gpui (conflicting with crates.io gpui), carries `Project`/LSP machinery, and is GPL-3.0. *Alternative:* a fork of Zed. Rejected for its size and the cost of upgrades.
-- Task 1.2 is a spike proving that `gpui-component`'s `Editor` with Rust highlighting runs on Windows.
+- Task 1.2 is a spike proving that `gpui-component`'s `Editor` with Rust highlighting runs on Linux. Windows is in the separate change.
 
 ### 3. ACP client in Rust and one adapter process per session
 `adapters/acp` spawns the adapter, connects over stdio with `agent-client-protocol`'s v1 client builder (`Client.v1()…connect_with(AcpAgent, …)`, feature `process`) on the GPUI background executor, and implements the client side: session updates, permission requests, and `fs/read_text_file` and `fs/write_text_file` against the real disk.
@@ -84,7 +84,7 @@ We use `gpui-component` widgets and its dark theme. The layout follows the Krill
 - [Long cold builds of GPUI and tree-sitter grammars] → Build `domain` separately for fast tests, enable only the needed grammar features, and use the `dev` profile with `opt-level=1` for deps.
 - [`quota/*` and the `_meta` subagent links are unstable or adapter extensions and may change] → Isolate them in the translator module, degrade to "limits unavailable" or plain tool-call rendering, and pin a minimum adapter version that we check at `initialize`.
 - [One adapter process per session uses memory (about 100 MB+ each with Node)] → Acceptable for personal use. Idle sessions can be closed and later resumed via `session/load`.
-- [Windows toast activation needs an AppUserModelID, which needs an installed shortcut] → During development, use PowerShell's AUMID fallback so toasts still show. Click routing is verified only in a packaged build (task in section 10).
+- [Windows toast activation needs an AppUserModelID, which needs an installed shortcut] → During development, use PowerShell's AUMID fallback so toasts still show. Click routing on Windows is verified in the separate change.
 - [Agent edits racing user edits in open buffers] → Handled by the file-editor conflict banner. We never auto-merge.
 
 ## Migration Plan

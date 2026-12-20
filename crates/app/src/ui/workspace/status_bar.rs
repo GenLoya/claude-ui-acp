@@ -81,7 +81,15 @@ impl Workspace {
             .id(SharedString::from(selector.clone()))
             .debug_selector(move || selector)
             .gap_2()
-            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .tooltip(move |window, cx| {
+                let text = tooltip.clone();
+                Tooltip::element(move |_, _| {
+                    div()
+                        .debug_selector(|| "usage-tooltip".into())
+                        .child(text.clone())
+                })
+                .build(window, cx)
+            })
             .child(window.short_label().to_owned())
             .child(
                 div()

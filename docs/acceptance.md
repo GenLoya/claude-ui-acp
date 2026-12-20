@@ -2,14 +2,14 @@
 
 Result of each spec scenario of the change `bootstrap-claude-gui`.
 
-Nothing has been checked on Windows yet, so every Windows result is pending.
+Nothing has been checked on Windows yet, so every Windows result is pending:
+see https://github.com/GenLoya/claude-ui-acp/issues/1.
 The Linux column says how the scenario was checked there:
 
 - **real**: with real Claude Code turns, in an ignored test (`works_with_real_claude`
   or `tests/acp_adapter.rs`)
 - **test**: by an automated test without Claude
 - **screen**: seen in the running app
-- **—**: not checked
 
 ## app-shell
 
@@ -66,9 +66,9 @@ The Linux column says how the scenario was checked there:
 |---|---|---|---|
 | Initial read | real | pending | On one run the adapter had no limits for 60 s. The refresh action or the next turn reads them again. |
 | Update pushed | test | pending |  |
-| Countdown advances | — | pending | The formatting is tested; nobody watched a minute pass. |
-| Window exhausted | — | pending | The level is tested in `domain`; the color and tooltip were not seen. |
-| Reset time passes | test | pending | Tested in `domain`. |
+| Countdown advances | screen | pending | With a simulated adapter. |
+| Window exhausted | test, screen | pending | The color was seen with a simulated adapter. The tooltip is only tested. |
+| Reset time passes | test, screen | pending | With a simulated adapter. |
 | API key login | test | pending | With a fake session. Not tried with an API key. |
 | Refresh | test | pending |  |
 
@@ -89,7 +89,7 @@ The Linux column says how the scenario was checked there:
 
 | Scenario | Linux | Windows | Notes |
 |---|---|---|---|
-| Needs permission in background | test | pending | With a fake notifier. |
+| Needs permission in background | test, screen | pending | With a simulated adapter; a click on the notification opened the chat. |
 | Focused chat | test | pending |  |
 | Indicator cleared | test | pending |  |
 | Muted bot | test | pending | Tested with a muted project, which follows the same rule. |

@@ -748,6 +748,10 @@ fn the_status_bar_shows_the_limits(cx: &mut TestAppContext) {
     };
     app.send(0, Event::Usage(vec![window]));
     assert!(app.shows("usage-five_hour") && !app.shows("no-limits"));
+    let meter = app.cx.debug_bounds("usage-five_hour").unwrap().center();
+    app.cx
+        .simulate_mouse_move(meter, None, Modifiers::default());
+    app.wait_for("the reset time", |app| app.shows("usage-tooltip"));
     app.click("refresh-usage");
     assert_eq!(app.command(0), Some(Command::RefreshUsage));
     app.send(0, Event::Usage(Vec::new()));
