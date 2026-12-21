@@ -8,7 +8,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chrono::{DateTime, NaiveDateTime, NaiveTime, Utc, Weekday};
 use serde::{Deserialize, Serialize};
 
 /// The schema version this build reads and writes.
@@ -22,8 +21,6 @@ pub struct AppState {
     #[serde(default)]
     pub bots: Vec<Bot>,
     #[serde(default)]
-    pub reminders: Vec<Reminder>,
-    #[serde(default)]
     pub settings: Settings,
     #[serde(default)]
     pub layout: Layout,
@@ -35,7 +32,6 @@ impl Default for AppState {
             version: VERSION,
             projects: Vec::new(),
             bots: Vec::new(),
-            reminders: Vec::new(),
             settings: Settings::default(),
             layout: Layout::default(),
         }
@@ -71,32 +67,7 @@ pub struct Bot {
     pub older_sessions: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Reminder {
-    pub id: String,
-    pub title: String,
-    #[serde(default)]
-    pub message: Option<String>,
-    #[serde(default)]
-    pub link: Option<Owner>,
-    pub schedule: Schedule,
-    pub enabled: bool,
-    /// The armed fire time. In the past at launch means it was missed.
-    /// `None` when disabled, or when a one-off reminder has completed.
-    #[serde(default)]
-    pub next_fire: Option<DateTime<Utc>>,
-}
-
-/// When a reminder fires, in local time.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Schedule {
-    Once { at: NaiveDateTime },
-    Daily { time: NaiveTime },
-    Weekly { days: Vec<Weekday>, time: NaiveTime },
-}
-
-/// What a chat or a reminder belongs to.
+/// What a chat belongs to.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Owner {
@@ -179,8 +150,9 @@ impl Default for Layout {
 #[serde(rename_all = "snake_case")]
 pub enum LeftTab {
     Bots,
+    // The section of reminders, which are gone.
+    #[serde(alias = "reminders")]
     Projects,
-    Reminders,
     /// Takes the place of the tabs in the center.
     Settings,
 }
@@ -485,22 +457,10 @@ fn corrupt(path: &Path, reason: impl ToString) -> StateError {
 
 #[cfg(test)]
 mod tests {
-    use chrono::NaiveDate;
 
     use super::*;
 
     fn sample() -> AppState {
-        let nine = NaiveTime::from_hms_opt(9, 0, 0).unwrap();
-        let once = NaiveDate::from_ymd_opt(2027, 1, 2).unwrap().and_time(nine);
-        let reminder = |id: &str, link, schedule| Reminder {
-            id: id.into(),
-            title: "Stand-up".into(),
-            message: Some("Bring notes".into()),
-            link,
-            schedule,
-            enabled: true,
-            next_fire: Some(once.and_utc()),
-        };
         AppState {
             projects: vec![Project {
                 path: "/work/demo".into(),
@@ -517,22 +477,6 @@ mod tests {
                 primary_session: Some("session-2".into()),
                 older_sessions: vec!["session-1".into()],
             }],
-            reminders: vec![
-                reminder("r-1", None, Schedule::Once { at: once }),
-                reminder(
-                    "r-2",
-                    Some(Owner::Bot("bot-1".into())),
-                    Schedule::Daily { time: nine },
-                ),
-                reminder(
-                    "r-3",
-                    Some(Owner::Project("/work/demo".into())),
-                    Schedule::Weekly {
-                        days: vec![Weekday::Mon, Weekday::Fri],
-                        time: nine,
-                    },
-                ),
-            ],
             settings: Settings {
                 adapter_path: Some("/opt/claude-agent-acp".into()),
                 notify_done: false,
@@ -768,5 +712,17 @@ mod tests {
             (layout.section, layout.hidden_tabs.len()),
             (Section::Bots, 1)
         );
+    }
+
+    #[test]
+    fn reads_the_reminders_of_older_versions_as_nothing() {
+        let older = r#"{"version":1,"reminders":[{"id":"r","title":"t"}],"layout":{"left_tab":"reminders"}}"#;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("state.json");
+        fs::write(&path, older).unwrap();
+        let state = AppState::load(&path).unwrap();
+        assert_eq!(state.layout.left_tab, LeftTab::Projects);
+        state.save(&path).unwrap();
+        assert!(!fs::read_to_string(&path).unwrap().contains("reminders"));
     }
 }

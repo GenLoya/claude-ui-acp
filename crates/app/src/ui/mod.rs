@@ -9,7 +9,6 @@ mod git_panel;
 mod input_bar;
 mod question;
 mod quick_open;
-mod reminder_form;
 mod rename_form;
 mod settings_view;
 pub mod workspace;

@@ -1,14 +1,12 @@
-//! The left sidebar: bots, projects with their sessions, or reminders.
+//! The left sidebar: bots, or projects with their sessions.
 
 use std::{collections::HashSet, path::PathBuf};
 
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Utc};
 use domain::{
     attention::Unseen,
     chat::SessionState,
-    state::{
-        self, Bot, Layout, LeftTab, Owner, Project, Reminder, Schedule, Section, SettingsPage,
-    },
+    state::{self, Bot, Layout, LeftTab, Owner, Project, Section, SettingsPage},
 };
 use gpui::{
     AnyElement, App, Context, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -21,12 +19,11 @@ use gpui_component::{
     h_flex,
     menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
     spinner::Spinner,
-    switch::Switch,
     v_flex,
 };
 
 use super::Workspace;
-use crate::ui::{reminder_form::DAYS, settings_view::title};
+use crate::ui::settings_view::title;
 
 const PAGES: [SettingsPage; 2] = [SettingsPage::Notifications, SettingsPage::ClaudeCode];
 
@@ -77,21 +74,6 @@ fn ago(then: DateTime<Utc>, now: DateTime<Utc>) -> String {
         1..60 => format!("{minutes}m"),
         60..1440 => format!("{}h", minutes / 60),
         _ => format!("{}d", minutes / 1440),
-    }
-}
-
-fn describe(schedule: &Schedule) -> String {
-    match schedule {
-        Schedule::Once { at } => at.format("%-d %b %Y, %H:%M").to_string(),
-        Schedule::Daily { time } => format!("Every day at {}", time.format("%H:%M")),
-        Schedule::Weekly { days, time } => {
-            let names: Vec<_> = DAYS
-                .iter()
-                .filter(|(day, _)| days.contains(day))
-                .map(|(_, name)| *name)
-                .collect();
-            format!("{} at {}", names.join(", "), time.format("%H:%M"))
-        }
     }
 }
 
@@ -644,70 +626,6 @@ impl Workspace {
             })
     }
 
-    fn render_reminder(&self, reminder: &Reminder, cx: &Context<Self>) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
-        let when = if reminder.is_completed() {
-            format!("Completed · {}", describe(&reminder.schedule))
-        } else {
-            let next = reminder
-                .next_fire
-                .filter(|_| matches!(reminder.schedule, Schedule::Weekly { .. }));
-            let next = next
-                .map(|next| format!(" · next {}", next.with_timezone(&Local).format("%a %-d %b")));
-            format!(
-                "{}{}",
-                describe(&reminder.schedule),
-                next.unwrap_or_default()
-            )
-        };
-        let title = reminder.title.clone();
-        let (edited, switched, deleted) = (
-            reminder.id.clone(),
-            reminder.id.clone(),
-            reminder.id.clone(),
-        );
-        let selector = format!("reminder-{title}");
-        let (delete_title, delete_selector) = (title.clone(), format!("delete-{title}"));
-        self.row(false, cx)
-            .id(SharedString::from(format!("reminder-{}", reminder.id)))
-            .debug_selector(move || selector)
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().child(title))
-                    .child(div().truncate().text_xs().text_color(muted).child(when)),
-            )
-            .child(
-                div().debug_selector(move || delete_selector).child(
-                    Button::new(SharedString::from(format!("delete-{}", reminder.id)))
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::Close)
-                        .tooltip("Delete")
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.ask_delete_reminder(deleted.clone(), &delete_title, window, cx);
-                        })),
-                ),
-            )
-            .child(
-                div()
-                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(
-                        Switch::new(SharedString::from(format!("enable-{}", reminder.id)))
-                            .small()
-                            .checked(reminder.enabled && !reminder.is_completed())
-                            .on_click(cx.listener(move |this, enabled: &bool, window, cx| {
-                                this.enable_reminder(&switched, *enabled, window, cx);
-                            })),
-                    ),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.edit_reminder(Some(edited.clone()), window, cx);
-            }))
-    }
-
     fn render_settings_page(&self, page: SettingsPage, cx: &Context<Self>) -> impl IntoElement {
         let name = title(page);
         self.row(self.state.layout.settings_page == page, cx)
@@ -793,26 +711,6 @@ impl Workspace {
                 .gap_1()
                 .child(self.section("Settings", gpui_kit_assets::IconName::Settings, cx))
                 .children(PAGES.map(|page| self.render_settings_page(page, cx))),
-            LeftTab::Reminders => v_flex()
-                .gap_1()
-                .child(
-                    self.section("Reminders", gpui_kit_assets::IconName::Bell, cx)
-                        .child(shown(
-                            "add-reminder",
-                            add("add-reminder", "New reminder").on_click(cx.listener(
-                                |this, _, window, cx| this.edit_reminder(None, window, cx),
-                            )),
-                        )),
-                )
-                .when(state.reminders.is_empty(), |list| {
-                    list.child(empty("No reminders yet"))
-                })
-                .children(
-                    state
-                        .reminders
-                        .iter()
-                        .map(|it| self.render_reminder(it, cx)),
-                ),
         };
         v_flex()
             .id("sidebar")
@@ -841,12 +739,6 @@ mod tests {
         ] {
             assert_eq!(ago(time(then), now), text);
         }
-        let days = vec![chrono::Weekday::Fri, chrono::Weekday::Mon];
-        let weekly = Schedule::Weekly {
-            days,
-            time: "09:00:00".parse().unwrap(),
-        };
-        assert_eq!(describe(&weekly), "Mon, Fri at 09:00");
     }
 
     #[test]

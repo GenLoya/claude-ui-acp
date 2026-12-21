@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Notifies the user when a session needs them, finishes or fails, and fires reminder notifications the user schedules.
+Notifies the user when a session needs them, finishes or fails, and marks the sessions that need them.
 
 ## Requirements
 
@@ -30,22 +30,3 @@ The user SHALL be able to turn session notifications on or off per event kind (n
 #### Scenario: Muted bot
 - **WHEN** a muted bot finishes a turn
 - **THEN** no desktop notification is raised but the sidebar indicator still updates
-
-### Requirement: Scheduled reminders
-The user SHALL be able to create, edit, enable, disable and delete reminders with a title, optional message, optional link to a project or bot, and a schedule that is either a single date and time or repeating daily or weekly on chosen weekdays at a time, in local time.
-
-#### Scenario: One-off reminder fires
-- **WHEN** a one-off reminder's time arrives while the app is running
-- **THEN** a desktop notification shows its title and message and the reminder becomes completed
-
-#### Scenario: Repeating reminder
-- **WHEN** a weekly reminder for Monday and Friday at 09:00 fires on Monday
-- **THEN** its next fire time becomes Friday 09:00
-
-#### Scenario: Missed while closed
-- **WHEN** the app starts after one or more fire times of a reminder passed while it was closed
-- **THEN** one notification marked "missed" is raised for that reminder and its next fire time is moved to the future
-
-#### Scenario: Linked reminder clicked
-- **WHEN** the user clicks a reminder notification linked to a bot
-- **THEN** the app focuses and opens that bot's chat

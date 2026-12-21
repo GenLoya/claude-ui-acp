@@ -93,13 +93,12 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// The tabs that go with a sidebar. Reminders open nothing, so they leave the
-/// center as it is.
+/// The tabs that go with a sidebar.
 fn section(tab: LeftTab) -> Option<Section> {
     match tab {
         LeftTab::Bots => Some(Section::Bots),
         LeftTab::Projects => Some(Section::Projects),
-        LeftTab::Reminders | LeftTab::Settings => None,
+        LeftTab::Settings => None,
     }
 }
 
@@ -163,7 +162,7 @@ pub struct Workspace {
     agents: Entity<AgentsPanel>,
     watch: Option<ProjectWatch>,
     quick_open: Option<(Entity<QuickOpen>, Subscription)>,
-    /// Sleeps until the next reminder or minute.
+    /// Wakes up each minute.
     clock: Task<()>,
     /// The last problem, shown in the status bar.
     notice: Option<SharedString>,

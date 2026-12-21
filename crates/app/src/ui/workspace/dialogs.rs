@@ -1,6 +1,5 @@
 //! The dialogs that the sidebar and the status bar open.
 
-use chrono::Local;
 use domain::state::{LeftTab, Owner, Project};
 use gpui::{AppContext as _, Context, PathPromptOptions, Window};
 
@@ -8,7 +7,6 @@ use super::Workspace;
 use crate::ui::{
     bot_form::BotForm,
     dialogs::{confirm, open_form},
-    reminder_form::ReminderForm,
 };
 
 impl Workspace {
@@ -146,90 +144,6 @@ impl Workspace {
             BotForm::new(bot.as_ref(), models, save, window, cx)
         });
         open_form(title, form, window, cx);
-    }
-
-    /// Creates a reminder, or edits the one with `id`.
-    pub(super) fn edit_reminder(
-        &self,
-        id: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let this = cx.entity();
-        let title = if id.is_some() {
-            "Edit reminder"
-        } else {
-            "New reminder"
-        };
-        let reminder = self
-            .state
-            .reminders
-            .iter()
-            .find(|it| Some(&it.id) == id.as_ref())
-            .cloned();
-        let projects = self
-            .state
-            .projects
-            .iter()
-            .map(|project| Owner::Project(project.path.clone()));
-        let bots = self.state.bots.iter().map(|bot| Owner::Bot(bot.id.clone()));
-        let links = projects
-            .chain(bots)
-            .map(|owner| (owner.clone(), self.owner_name(&owner)))
-            .collect();
-        let form = cx.new(|cx| {
-            let save = move |draft, window: &mut Window, cx: &mut gpui::App| {
-                this.update(cx, |this, cx| {
-                    this.state
-                        .save_reminder(id.as_deref(), draft, &Local::now())
-                        .map_err(|error| error.to_string())?;
-                    this.restart_clock(window, cx);
-                    this.save(cx);
-                    Ok(())
-                })
-            };
-            ReminderForm::new(reminder.as_ref(), links, save, window, cx)
-        });
-        open_form(title, form, window, cx);
-    }
-
-    pub(super) fn ask_delete_reminder(
-        &self,
-        id: String,
-        title: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let this = cx.entity();
-        let title = format!("Delete {title}?");
-        confirm(
-            title,
-            "The reminder will not fire again.",
-            "Delete",
-            window,
-            cx,
-            move |window, cx| {
-                this.update(cx, |this, cx| {
-                    this.state.reminders.retain(|reminder| reminder.id != id);
-                    this.restart_clock(window, cx);
-                    this.save(cx);
-                });
-            },
-        );
-    }
-
-    pub(super) fn enable_reminder(
-        &mut self,
-        id: &str,
-        enabled: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(reminder) = self.state.reminders.iter_mut().find(|it| it.id == id) {
-            reminder.set_enabled(enabled, &Local::now());
-        }
-        self.restart_clock(window, cx);
-        self.save(cx);
     }
 
     /// Asks before unsaved files are lost, and then closes the window itself.

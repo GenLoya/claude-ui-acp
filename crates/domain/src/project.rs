@@ -27,7 +27,7 @@ impl AppState {
         is_new
     }
 
-    /// Also closes the project's tabs and unlinks its reminders.
+    /// Also closes the project's tabs.
     pub fn remove_project(&mut self, path: &Path) {
         self.projects.retain(|project| project.path != path);
         let owner = Owner::Project(path.to_owned());
@@ -35,15 +35,6 @@ impl AppState {
             Tab::Chat { owner: of, .. } => *of != owner,
             Tab::File { project, .. } | Tab::Diff { project, .. } => project != path,
         });
-        self.unlink_reminders(&owner);
-    }
-
-    pub(crate) fn unlink_reminders(&mut self, owner: &Owner) {
-        for reminder in &mut self.reminders {
-            if reminder.link.as_ref() == Some(owner) {
-                reminder.link = None;
-            }
-        }
     }
 }
 

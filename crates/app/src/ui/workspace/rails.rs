@@ -134,13 +134,6 @@ impl Workspace {
                 LeftTab::Projects,
                 projects,
             ))
-            .child(button(
-                "left-Reminders",
-                IconName::Bell,
-                "Reminders",
-                LeftTab::Reminders,
-                false,
-            ))
             .child(div().flex_1())
             .child(button(
                 "settings",

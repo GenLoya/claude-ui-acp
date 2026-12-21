@@ -2,14 +2,14 @@
 
 ## Purpose
 
-Defines the main window: bars of icons at both edges, a left sidebar for bots, projects and reminders, a tabbed center area, a right panel for Git, files and subagents, and a status bar. Layout and open tabs persist across restarts.
+Defines the main window: bars of icons at both edges, a left sidebar for bots and projects, a tabbed center area, a right panel for Git, files and subagents, and a status bar. Layout and open tabs persist across restarts.
 
 ## Requirements
 
 ### Requirement: Workspace layout
 The app SHALL show a single main window with, from left to right: a bar of icons, a left sidebar, a center tab area, a right panel and another bar of icons. A status bar SHALL span the full width below them.
 
-The left icons SHALL be Bots, Projects and Reminders, with Settings at the bottom. The right icons SHALL be Git, Files and Subagents. Each side panel SHALL show one section at a time.
+The left icons SHALL be Bots and Projects, with Settings at the bottom. The right icons SHALL be Git, Files and Subagents. Each side panel SHALL show one section at a time.
 
 #### Scenario: First launch
 - **WHEN** the user launches the app with no saved state
@@ -28,7 +28,7 @@ The left icons SHALL be Bots, Projects and Reminders, with Settings at the botto
 - **THEN** that panel hides or shows and the center area resizes to fill the space
 
 ### Requirement: Tabs of each section
-The Bots and Projects sections SHALL each have their own tabs, active tab and selected bot or project. Choosing one of these sections SHALL show the center area and the right panel as they were in it. The Reminders section SHALL leave them as they are.
+The Bots and Projects sections SHALL each have their own tabs, active tab and selected bot or project. Choosing one of these sections SHALL show the center area and the right panel as they were in it.
 
 #### Scenario: Switch between sections
 - **WHEN** the user has a bot's chat open, chooses Projects, and then chooses Bots again
@@ -65,7 +65,7 @@ The center area SHALL host tabs of two kinds, agent chats and files, which the u
 - **THEN** the tab closes and the session keeps running, still listed in the sidebar so it can be reopened
 
 ### Requirement: Persisted app state
-The app SHALL save projects, bots, scheduled reminders, panel visibility, sections and sizes, and the open tabs of each section to a local state store, and SHALL restore them on the next launch.
+The app SHALL save projects, bots, panel visibility, sections and sizes, and the open tabs of each section to a local state store, and SHALL restore them on the next launch.
 
 #### Scenario: Restart restores layout
 - **WHEN** the user quits with two file tabs and one chat tab open and relaunches

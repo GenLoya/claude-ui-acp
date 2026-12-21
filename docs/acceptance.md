@@ -120,10 +120,6 @@ The Linux column says how the scenario was checked there:
 | Focused chat | test | pending |  |
 | Indicator cleared | test | pending |  |
 | Muted bot | test | pending | Tested with a muted project, which follows the same rule. |
-| One-off reminder fires | test, screen | pending | mako showed it on time. |
-| Repeating reminder | test | pending | Tested in `domain`. |
-| Missed while closed | test, screen | pending | mako showed it. |
-| Linked reminder clicked | screen | pending | Clicked through `makoctl invoke`. |
 
 ## git-panel
 

@@ -9,7 +9,6 @@ pub mod image;
 pub mod mention;
 pub mod options;
 pub mod project;
-pub mod reminder;
 pub mod state;
 pub mod subagent;
 pub mod terminal;

@@ -1,13 +1,11 @@
 //! Desktop notifications.
 
-use domain::state::Owner;
 use futures::channel::mpsc::UnboundedSender;
 
 /// What a click on a notification opens.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
     Session(String),
-    Owner(Owner),
 }
 
 #[derive(Clone, Debug, PartialEq)]

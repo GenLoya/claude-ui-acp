@@ -7,7 +7,7 @@ use std::{
 
 use domain::{
     chat::{PermissionOption, SessionState, ToolUpdate, TurnEnd, Update},
-    state::{LeftTab, Reminder, RightTab, Schedule, Tab},
+    state::{LeftTab, RightTab, Tab},
     usage::UsageLevel,
 };
 use futures::{
@@ -425,8 +425,8 @@ fn the_icons_at_the_edges_choose_and_hide_the_panels(cx: &mut TestAppContext) {
     assert!(app.shows("add-bot") && !app.shows("add-project"));
     app.click("left-Bots");
     assert!(!app.shows("sidebar"));
-    app.click("left-Reminders");
-    assert!(app.shows("sidebar") && app.shows("add-reminder"));
+    app.click("left-Projects");
+    assert!(app.shows("sidebar") && app.shows("add-project"));
 
     app.click("right-Agents");
     assert!(app.shows("agents"));
@@ -438,7 +438,7 @@ fn the_icons_at_the_edges_choose_and_hide_the_panels(cx: &mut TestAppContext) {
     let layout = app.saved().layout;
     assert_eq!(
         (layout.left_tab, layout.right_tab),
-        (LeftTab::Reminders, RightTab::Files)
+        (LeftTab::Projects, RightTab::Files)
     );
 }
 
@@ -929,56 +929,6 @@ fn tells_what_happens_in_chats_that_are_not_watched(cx: &mut TestAppContext) {
         app.update(|this, _, cx| this.count(SessionState::Failed, cx)),
         1
     );
-}
-
-#[gpui::test]
-fn reminders_fire_once_and_missed_ones_at_launch(cx: &mut TestAppContext) {
-    let with_missed = |state: &mut AppState, _: &Path| {
-        state.reminders.push(Reminder {
-            id: "reminder-1".into(),
-            title: "Stand-up".into(),
-            message: Some("Now".into()),
-            link: None,
-            schedule: Schedule::Daily {
-                time: "09:00:00".parse().unwrap(),
-            },
-            enabled: true,
-            next_fire: Some("2026-01-01T09:00:00Z".parse().unwrap()),
-        });
-    };
-    let mut app = Fixture::with(folder(), FakeClaude::default(), with_missed, cx);
-    let toasts = app.toasts();
-    assert_eq!(toasts.len(), 1);
-    assert_eq!(
-        (&*toasts[0].title, &*toasts[0].body),
-        ("Stand-up (missed)", "Now")
-    );
-    assert!(app.saved().reminders[0].next_fire > Some(chrono::Utc::now()));
-
-    app.click("left-Reminders");
-    app.click("add-reminder");
-    app.keys("enter");
-    assert!(app.shows("reminder-form"), "a title is needed");
-    app.fill("Title", "Call");
-    app.fill("Date", "2099-01-01");
-    app.fill("Time", "9:30");
-    app.keys("enter");
-    assert!(!app.shows("reminder-form"));
-    let reminder = app.saved().reminders[1].clone();
-    let at = "2099-01-01T09:30:00".parse().unwrap();
-    assert_eq!(
-        (&*reminder.title, &reminder.schedule),
-        ("Call", &Schedule::Once { at })
-    );
-
-    app.update(|this, _, cx| {
-        this.fire_reminders(&reminder.next_fire.unwrap(), false, cx);
-    });
-    assert!(app.toasts().iter().any(|toast| toast.title == "Call"));
-    assert!(app.saved().reminders[1].is_completed());
-    app.click("delete-Call");
-    app.keys("enter");
-    assert_eq!(app.saved().reminders.len(), 1);
 }
 
 fn git(folder: &Path, arguments: &[&str]) {
@@ -1965,11 +1915,6 @@ fn each_section_shows_what_it_had_open(cx: &mut TestAppContext) {
     app.click("left-Bots");
     assert_eq!(shown(&mut app), (1, Some(0)));
     assert_eq!(folder(&mut app), Some(bot_folder.clone()));
-
-    // Reminders leave the center alone.
-    app.click("left-Reminders");
-    assert_eq!(shown(&mut app), (1, Some(0)));
-    app.click("left-Bots");
 
     // The bot stays selected without its tab.
     app.chat(2, Update::TurnEnded(TurnEnd::Done));
